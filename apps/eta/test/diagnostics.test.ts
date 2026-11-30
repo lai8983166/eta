@@ -15,8 +15,10 @@ import type { Client } from "./support/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EncryptedCredentialTable } from "../src/credentials/table";
 import { captureConsole } from "../src/diagnostics/console";
 import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
+import { loadSecretKey } from "../src/secret";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
@@ -144,7 +146,13 @@ describe("credentials", () => {
     ["GET https://x.test/?access_token=abcdefgh&page=2", "abcdefgh"],
     ["https://user:hunter22@x.test/repo.git", "hunter22"],
     ['{"apiKey":"abcdef123456"}', "abcdef123456"],
-    ["key sk-ant-REDACTED was refused", "REDACTED"],
+    ["key sk-example-000000000000 was refused", "000000000000"],
+    ["accessToken=abcdef123456", "abcdef123456"],
+    ['{"clientSecret": "abcdef123456"}', "abcdef123456"],
+    ["Authorization: Token abcdef123456", "abcdef123456"],
+    ["Cookie: theme=dark; session=abcdef123456", "abcdef123456"],
+    ["cloning https://abcdef123456@x.test/repo.git", "abcdef123456"],
+    ["POST /hooks/abcdefghijklmnop", "abcdefghijklmnop"],
     ["opened /share/abcdefghijklmnop/index.html", "abcdefghijklmnop"],
   ])("%s is kept without its value", (message, secret) => {
     const store = memoryStore();
@@ -163,6 +171,64 @@ describe("credentials", () => {
       attributes: { header: "plain words" },
     });
     expect(JSON.stringify(store.logs({}))).not.toContain("plain words");
+  });
+
+  it("in a span's name and attributes are taken out as well", () => {
+    const store = memoryStore();
+    store.setSecrets(() => ["plain words"]);
+    store.span({
+      traceId: "t",
+      spanId: "s",
+      parentId: null,
+      kind: "tool",
+      name: "execute_tool plain words",
+      startedAt: 0,
+      endedAt: 1,
+      ok: true,
+      attributes: { "gen_ai.tool.call.id": "plain words" },
+    });
+    expect(JSON.stringify(store.trace("t"))).not.toContain("plain words");
+  });
+
+  it("of the model services and sign-ins a host holds are known to it", async () => {
+    const dataDir = await tempDir();
+    await writeFile(
+      join(dataDir, "config.json"),
+      JSON.stringify({
+        providers: [
+          {
+            id: "mine",
+            baseUrl: "https://models.test/v1",
+            apiKey: "provider-value-1",
+            headers: { "x-tenant": "header-value-2" },
+            models: [],
+          },
+        ],
+      }),
+    );
+    const { w, store } = await diagnosed({ dataDir });
+    new EncryptedCredentialTable(w.host.db, loadSecretKey(dataDir)).write(
+      "mcp",
+      "server",
+      "tokens",
+      { access_token: "sign-in-value-3", scope: "read-everything" },
+    );
+    warn(
+      store,
+      "provider-value-1 header-value-2 sign-in-value-3 read-everything",
+    );
+    expect(store.logs({}).entries[0]!.message).toBe(
+      "[redacted] [redacted] [redacted] read-everything",
+    );
+  });
+
+  it("are looked for in bounded time, however long the text", () => {
+    const store = memoryStore();
+    const started = performance.now();
+    warn(store, "a-".repeat(500_000));
+    warn(store, "token".repeat(200_000));
+    warn(store, `https://${"x".repeat(1_000_000)}`);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it("are still taken out, and the entry kept, when they can no longer be read", () => {
@@ -400,13 +466,13 @@ describe("the export", () => {
     const { url, received } = collector();
     const { w, store } = await diagnosed();
     warn(store, "before it was on");
-    await w.client.call("diagnostics", "setHeader", {
-      name: "X-Team",
-      value: "blue-team-value",
-    });
     await w.client.call("diagnostics", "setExport", {
       endpoint: `${url}/`,
       enabled: true,
+    });
+    await w.client.call("diagnostics", "setHeader", {
+      name: "X-Team",
+      value: "blue-team-value",
     });
     store.log({
       level: "error",
@@ -553,6 +619,9 @@ describe("the export", () => {
 
   it("says a header's name and never its value, which the log does not hold either", async () => {
     const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: "http://collector.test:4318",
+    });
     await w.client.call("diagnostics", "setHeader", {
       name: "x-team",
       value: "blue-team-value",
@@ -564,12 +633,42 @@ describe("the export", () => {
     expect(JSON.stringify(w.client.frames)).not.toContain("blue-team-value");
   });
 
+  it("gives its headers to no other collector", async () => {
+    const first = collector();
+    const second = collector();
+    const { w } = await diagnosed();
+    const { client } = w;
+    await client.call("diagnostics", "setExport", { endpoint: first.url });
+    await client.call("diagnostics", "setHeader", {
+      name: "x-team",
+      value: "blue-team-value",
+    });
+    // Another path at the same place is the same collector.
+    await client.call("diagnostics", "setExport", {
+      endpoint: `${first.url}/otlp`,
+    });
+    expect(w.host.product.exporter.headerNames).toEqual(["x-team"]);
+    await client.call("diagnostics", "setExport", { endpoint: second.url });
+    await client.call("diagnostics", "testExport");
+    expect(second.received[0]!.headers.has("x-team")).toBe(false);
+  });
+
+  it("takes no header before there is a collector", async () => {
+    const { w } = await diagnosed();
+    await expect(
+      w.client.call("diagnostics", "setHeader", { name: "x-team", value: "v" }),
+    ).rejects.toThrow("invalid_endpoint");
+  });
+
   it.each([
     ["content-type", "text/plain"],
     ["two words", "value"],
     ["x-team", "one\r\nx-other: two"],
   ])("refuses the header %s", async (name, value) => {
     const { w } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: "http://collector.test:4318",
+    });
     await expect(
       w.client.call("diagnostics", "setHeader", { name, value }),
     ).rejects.toThrow("invalid_header");

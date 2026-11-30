@@ -34,6 +34,22 @@ export class EncryptedCredentialTable {
     }
   }
 
+  /** Every value that opens, of every integration. */
+  values(): unknown[] {
+    return this.#db
+      .query<{ value: Uint8Array }, []>("SELECT value FROM credential")
+      .all()
+      .flatMap((row) => {
+        const text = unseal(this.#key, row.value);
+        if (text === undefined) return [];
+        try {
+          return [JSON.parse(text) as unknown];
+        } catch {
+          return [];
+        }
+      });
+  }
+
   /** When the row was last written (epoch milliseconds), or `undefined` when there is none. */
   writtenAt(
     integration: string,

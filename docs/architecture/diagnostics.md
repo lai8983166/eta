@@ -12,11 +12,11 @@ What the host logs, how long its runs took, and the export of both over OpenTele
 
 **Problems** are warnings and errors grouped by fingerprint: a hash of level, source and message with addresses, quoted text, paths, ids and numbers taken out.
 
-**Credentials** are taken out before an entry is stored (`scrub.ts`), so the panel, a copied report and the export hold the same text: the values the host knows (access token, export headers, plugin secrets) and the shapes credentials come in (`Bearer …`, `user:password@`, `token=`, `sk-…`, JWTs, `/preview/` and `/share/` addresses). It is a guard against accidents, not a boundary. Entries can contain paths and error text.
+**Credentials** are taken out before an entry is stored (`scrub.ts`), so the panel, a copied report and the export hold the same text: the values the host knows (access token, export headers, plugin secrets, model services' keys and headers, everything sealed in the `credential` table) and the shapes credentials come in (`Bearer …`, `user:password@`, `token=`, `sk-…`, JWTs, `/preview/`, `/share/` and `/hooks/` addresses). It is a guard against accidents, not a boundary. Entries can contain paths and error text.
 
 ## Runs
 
-`runTracer` (`tracer.ts`) is a session hook that listens to the session's own events, on eta's loop and on external runtimes alike. A run is one trace: `invoke_agent`, and under it a span for each model call (`chat <model>`), tool call (`execute_tool <tool>`) and compaction. Spans hold names, times, token counts and outcomes, with OpenTelemetry's `gen_ai.*` attribute names; not what was said, what a tool was given or what it answered. A failed run is also a log entry (`source: run`) with its trace id.
+`runTracer` (`tracer.ts`) is a session hook that listens to the session's own events, on eta's loop and on external runtimes alike. A run is one trace: `invoke_agent`, and under it a span for each model call (`chat <model>`), tool call (`execute_tool <tool>`) and compaction. Spans hold names, times, token counts and outcomes, with OpenTelemetry's `gen_ai.*` attribute names; not what was said, what a tool was given or what it answered. A tool name that is not shaped like one is `unknown`, since the model writes it. A failed run is also a log entry (`source: run`) with its trace id.
 
 Spans are written when they end, so a run shows once it finished, and a run cut off by a crash does not show. A generation that was interrupted or retried is a failed span of its own.
 
@@ -28,7 +28,7 @@ Sessions on a daemon, and the daemon's own log, are not covered: the events and 
 
 - The cursor is a row id in `logs.sqlite`, so what a collector missed while it was away is sent when it is back, as far as the log reaches, and a restart loses nothing. Delivery is at least once: a batch whose answer was lost is sent again.
 - `400`, `413` and `422` drop the batch. Any other failure keeps it and is tried again, up to 5 minutes apart. A request has 10 seconds; redirects are refused, so headers go to the named address only.
-- Headers (an authorization, a tenant) are sealed in the `credential` table (`integration = 'diagnostics'`). The wire says their names.
+- Headers (an authorization, a tenant) are sealed in the `credential` table (`integration = 'diagnostics'`). They belong to the address: one of another origin removes them, and none is taken before there is an address. The wire says their names.
 - A failed export is the `export.error` of the `status` section, never a log entry: that entry would be the next thing to export.
 - The resource is `service.name=eta-host`, the version, the OS and a random instance id; no host name or user.
 - `OTEL_*` environment variables are not read: the user's shell may carry them for other tools.

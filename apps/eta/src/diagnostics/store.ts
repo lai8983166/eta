@@ -35,6 +35,9 @@ const MAX_ROWS = 50_000;
 const PRUNE_EVERY = 1000;
 const MAX_MESSAGE = 4000;
 const MAX_DETAIL = 16_000;
+/** What is looked at of a longer text: more than is kept, so that no credential is cut in two. */
+const MAX_RAW = 2 * MAX_DETAIL;
+const MAX_ATTRIBUTE = 1000;
 const MAX_PAGE = 200;
 /** The most spans one trace is read as. */
 const MAX_TRACE = 2000;
@@ -163,6 +166,19 @@ export function fingerprintOf(
 const clip = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max)}…` : text;
 
+const cleanAttributes = (
+  attributes: DiagnosticAttributes,
+  secrets: readonly string[],
+): DiagnosticAttributes =>
+  Object.fromEntries(
+    Object.entries(attributes).map(([key, value]) => [
+      key,
+      typeof value === "string"
+        ? scrub(clip(value, MAX_ATTRIBUTE), secrets)
+        : value,
+    ]),
+  );
+
 const pageSize = (asked: number | undefined, usual: number): number =>
   Math.min(Math.max(asked ?? usual, 1), MAX_PAGE);
 
@@ -202,19 +218,13 @@ export class DiagnosticsStore {
   log(input: LogInput): void {
     this.#write(() => {
       const secrets = this.#secrets();
-      const [first = "", ...rest] = scrub(input.message, secrets)
-        .trim()
-        .split("\n");
+      const clean = (text: string): string =>
+        scrub(clip(text, MAX_RAW), secrets);
+      const [first = "", ...rest] = clean(input.message).trim().split("\n");
       const detail = [
         ...rest,
-        ...(input.detail === undefined ? [] : [scrub(input.detail, secrets)]),
+        ...(input.detail === undefined ? [] : [clean(input.detail)]),
       ].join("\n");
-      const attributes = Object.fromEntries(
-        Object.entries(input.attributes ?? {}).map(([key, value]) => [
-          key,
-          typeof value === "string" ? scrub(value, secrets) : value,
-        ]),
-      );
       const message = clip(first, MAX_MESSAGE);
       this.#db
         .query(
@@ -230,13 +240,14 @@ export class DiagnosticsStore {
           fingerprintOf(input.level, input.source, message),
           input.traceId ?? null,
           input.spanId ?? null,
-          JSON.stringify(attributes),
+          JSON.stringify(cleanAttributes(input.attributes ?? {}, secrets)),
         );
     });
   }
 
   span(input: SpanInput): void {
     this.#write(() => {
+      const secrets = this.#secrets();
       this.#db
         .query(
           `INSERT INTO span (trace_id, span_id, parent_id, kind, name, started_at, ended_at, ok, attributes)
@@ -247,11 +258,11 @@ export class DiagnosticsStore {
           input.spanId,
           input.parentId,
           input.kind,
-          input.name,
+          scrub(clip(input.name, MAX_ATTRIBUTE), secrets),
           input.startedAt,
           input.endedAt,
           input.ok ? 1 : 0,
-          JSON.stringify(input.attributes),
+          JSON.stringify(cleanAttributes(input.attributes, secrets)),
         );
     });
   }

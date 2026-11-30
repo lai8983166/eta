@@ -64,6 +64,9 @@ export function normalizeEndpoint(text: string): string {
   return url.href.replace(/\/+$/, "");
 }
 
+const originOf = (endpoint: string): string =>
+  endpoint === "" ? "" : new URL(endpoint).origin;
+
 /** What the collector made of a batch. */
 type Outcome =
   | { kind: "taken"; rejected?: string }
@@ -170,6 +173,9 @@ export class Exporter {
     if (next.enabled && next.endpoint === "")
       throw new Error("invalid_endpoint: not an address");
     const before = this.#tables();
+    // The headers were given for one collector: another one does not get them.
+    if (originOf(next.endpoint) !== originOf(this.#settings.endpoint))
+      this.#keepHeaders({});
     this.#settings = next;
     // What turns on now starts with what is written from now on.
     for (const table of this.#tables())
@@ -180,6 +186,8 @@ export class Exporter {
   }
 
   setHeader(name: string, value: string | null): string[] {
+    if (this.#settings.endpoint === "")
+      throw new Error("invalid_endpoint: not an address");
     const key = name.trim().toLowerCase();
     if (!/^[\w!#$%&'*+.^`|~-]{1,100}$/.test(key) || OWN_HEADERS.has(key))
       throw new Error("invalid_header: not a header name");
@@ -195,10 +203,7 @@ export class Exporter {
     }
     if (Object.keys(next).length > MAX_HEADERS)
       throw new Error("invalid_header: too many headers");
-    if (Object.keys(next).length === 0)
-      this.#options.credentials.erase(...CREDENTIAL);
-    else this.#options.credentials.write(...CREDENTIAL, next);
-    this.#headers = next;
+    this.#keepHeaders(next);
     this.#reset();
     return this.headerNames;
   }
@@ -253,6 +258,13 @@ export class Exporter {
       ...(logs ? (["log"] as const) : []),
       ...(traces ? (["span"] as const) : []),
     ];
+  }
+
+  #keepHeaders(headers: Record<string, string>): void {
+    if (Object.keys(headers).length === 0)
+      this.#options.credentials.erase(...CREDENTIAL);
+    else this.#options.credentials.write(...CREDENTIAL, headers);
+    this.#headers = headers;
   }
 
   #resource(): Resource {

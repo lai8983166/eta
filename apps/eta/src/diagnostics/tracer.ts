@@ -36,6 +36,10 @@ const spanOf = (
   attributes: DiagnosticAttributes = {},
 ): OpenSpan => ({ spanId: hex(8), kind, name, startedAt, attributes });
 
+/** The model writes the name of the tool it calls, and may write anything. */
+const toolOf = (name: string): string =>
+  /^[\w.:/-]{1,128}$/.test(name) ? name : "unknown";
+
 const runAttributes = (meta: SessionMeta): DiagnosticAttributes => ({
   "gen_ai.operation.name": "invoke_agent",
   "gen_ai.conversation.id": meta.id,
@@ -112,9 +116,9 @@ export function runTracer(
         start(
           runId,
           `tool:${toolCallId}`,
-          spanOf("tool", `execute_tool ${toolName}`, now(), {
+          spanOf("tool", `execute_tool ${toolOf(toolName)}`, now(), {
             "gen_ai.operation.name": "execute_tool",
-            "gen_ai.tool.name": toolName,
+            "gen_ai.tool.name": toolOf(toolName),
             "gen_ai.tool.call.id": toolCallId,
           }),
         ),

@@ -85,6 +85,7 @@ import { Timeline } from "./conversations/timeline";
 import { EncryptedCredentialTable } from "./credentials/table";
 import { Exporter } from "./diagnostics/exporter";
 import { diagnosticsPlugin } from "./diagnostics/plugin";
+import { hostSecrets } from "./diagnostics/secrets";
 import { runTracer } from "./diagnostics/tracer";
 import { Inbox } from "./inbox/inbox";
 import { inboxPlugin } from "./inbox/plugin";
@@ -813,10 +814,15 @@ export function createProduct(options: {
     fetchFn: mcp.refreshFetch,
   });
   later.plugins = plugins;
+  const storedSecrets = hostSecrets(
+    new EncryptedCredentialTable(db, secretKey),
+    join(dataDir, "config.json"),
+  );
   diagnostics.setSecrets(() => [
     ...(options.accessToken === undefined ? [] : [options.accessToken]),
     ...exporter.secrets(),
     ...plugins.redactionsFor(undefined).map(({ value }) => value),
+    ...storedSecrets(),
   ]);
   const router = new RemoteSessionsRouter({
     conversations,
