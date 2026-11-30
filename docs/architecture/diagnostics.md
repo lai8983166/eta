@@ -12,7 +12,7 @@ What the host logs, how long its runs took, and the export of both over OpenTele
 
 **Problems** are warnings and errors grouped by fingerprint: a hash of level, source and message with addresses, quoted text, paths, ids and numbers taken out.
 
-**Credentials** are taken out before an entry is stored (`scrub.ts`), so the panel, a copied report and the export hold the same text: the values the host knows (access token, export headers, plugin secrets, model services' keys and secret headers, the tokens and secrets sealed in the `credential` table) and the shapes credentials come in (`Bearer …`, `user:password@`, `token=`, `sk-…`, JWTs, `/preview/`, `/share/` and `/hooks/` at the root of an address). It is a guard against accidents, not a boundary. Entries can contain paths and error text.
+**Credentials** are taken out before an entry is stored (`scrub.ts`), so the panel, a copied report and the export hold the same text: the values the host knows (access token, export headers, plugin secrets, model services' keys and headers, the tokens and secrets sealed in the `credential` table) and the shapes credentials come in (`Bearer …`, `user:password@`, `token=`, `sk-…`, JWTs, `/preview/`, `/share/` and `/hooks/` at the root of an address). It is a guard against accidents, not a boundary. Entries can contain paths and error text.
 
 ## Runs
 

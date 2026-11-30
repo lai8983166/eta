@@ -204,7 +204,7 @@ describe("credentials", () => {
             baseUrl: "https://models.test/v1",
             apiKey: "provider-value-1",
             headers: {
-              "x-api-key": "header-value-2",
+              "x-tenant": "header-value-2",
               "anthropic-version": "2023-06-01",
             },
             models: [],
