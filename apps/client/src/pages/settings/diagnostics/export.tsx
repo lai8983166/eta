@@ -98,6 +98,8 @@ function ExportForm(props: {
   const typed = () => address().trim();
   const dirty = () => typed() !== saved().endpoint;
   const addressed = () => saved().endpoint !== "";
+  /** The address shown is the one the host uses: what is done now is done to it. */
+  const settledAddress = () => addressed() && !dirty();
   const dropsHeaders = () =>
     headers().length > 0 && dirty() && leavesOrigin(saved().endpoint, typed());
   const size = () => (props.phone ? control.touch : control.md);
@@ -141,7 +143,7 @@ function ExportForm(props: {
   }
   async function addHeader() {
     const header = { name: name().trim(), value: value() };
-    if (!header.name || !header.value.trim()) return;
+    if (!settledAddress() || !header.name || !header.value.trim()) return;
     const ok = await change(headerProblem, () =>
       host.call("diagnostics", "setHeader", header),
     );
@@ -290,7 +292,7 @@ function ExportForm(props: {
         <Button
           label={uiText("diagnosticsTest")}
           size={props.phone ? control.md : control.sm}
-          disabled={!addressed() || dirty()}
+          disabled={!settledAddress()}
           busy={testing()}
           onPress={() => void test()}
         />
@@ -385,8 +387,8 @@ function ExportForm(props: {
               placeholder={uiText("diagnosticsHeaderNameField")}
               value={name()}
               compact
-              readonly={!addressed()}
-              accessibilityState={{ disabled: !addressed() }}
+              readonly={!settledAddress()}
+              accessibilityState={{ disabled: !settledAddress() }}
               style={{
                 ...(props.phone ? {} : { flex: 1, minWidth: 0 }),
                 ...fieldStyle(),
@@ -402,8 +404,8 @@ function ExportForm(props: {
               value={value()}
               masked
               compact
-              readonly={!addressed()}
-              accessibilityState={{ disabled: !addressed() }}
+              readonly={!settledAddress()}
+              accessibilityState={{ disabled: !settledAddress() }}
               style={{
                 ...(props.phone ? {} : { flex: 1, minWidth: 0 }),
                 ...fieldStyle(),
@@ -419,7 +421,10 @@ function ExportForm(props: {
               icon="plus"
               size={size()}
               disabled={
-                !addressed() || !name().trim() || !value().trim() || saving()
+                !settledAddress() ||
+                !name().trim() ||
+                !value().trim() ||
+                saving()
               }
               onPress={() => void addHeader()}
             />

@@ -225,6 +225,18 @@ test("an address elsewhere warns that the saved headers go with the old one", as
   await app.waitFor("text:x-token", { state: "gone" });
 });
 
+test("a header is not added while the address shown is not the saved one", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await saveAddress(app, "http://localhost:4318");
+  await app.waitUntil(() => app.enabled("label:Send to the collector"));
+  await app.type("label:Header name", "x-token");
+  await app.type("label:Header value", "secret");
+  expect(app.enabled("label:Add header")).toBe(true);
+  await app.clear("label:Collector address");
+  await app.type("label:Collector address", "http://other.test:4318");
+  expect(app.enabled("label:Add header")).toBe(false);
+});
+
 test("a test shows the collector's own answer", async () => {
   const app = await open(FIXTURE, SIZE);
   await saveAddress(app, "http://localhost:4318");
