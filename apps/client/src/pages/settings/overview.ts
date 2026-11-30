@@ -1,6 +1,7 @@
 import type {
   AcpMachineList,
   BoardTaskView,
+  DiagnosticsStatus,
   MachineView,
   McpServerView,
   ProvidersView,
@@ -24,6 +25,7 @@ export const sections = [
   ["Tasks", "tasks", "tasks"],
   ["Runtimes", "cpu", "runtimes"],
   ["Network", "globe", "network"],
+  ["Diagnostics", "scroll", "diagnostics"],
   ["Archived", "archive", "archived"],
   ["Appearance", "palette", "appearance"],
   ["Hosts", "link", "hosts"],
@@ -47,6 +49,7 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
   follow(() => "machines");
   follow(() => "mcp");
   follow(() => "acp");
+  follow(() => (host.can("diagnostics.logs") ? "diagnostics" : undefined));
   // A daemon's external agents are in the `acp` section only once it was asked while online:
   // ask each online daemon once, and again after it was offline.
   const askedAcp = new Set<string>();
@@ -144,6 +147,13 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
             ...(open?.loopback ? ["localhost"] : []),
           ].join(" · "),
         };
+      }
+      case "Diagnostics": {
+        const errors =
+          host.section<DiagnosticsStatus>("diagnostics", "status")?.errors ?? 0;
+        return errors
+          ? { text: String(errors), tone: "warning" }
+          : { text: "" };
       }
       case "Archived":
         return {

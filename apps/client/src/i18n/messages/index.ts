@@ -3,6 +3,7 @@ import { chatMessages } from "./chat";
 import { commonMessages } from "./common";
 import { connectionMessages } from "./connection";
 import { conversationsMessages } from "./conversations";
+import { diagnosticsMessages } from "./diagnostics";
 import { machinesMessages } from "./machines";
 import { modelSourcesMessages } from "./model-sources";
 import { onboardingMessages } from "./onboarding";
@@ -20,6 +21,7 @@ export const clientMessages = {
   ...commonMessages,
   ...connectionMessages,
   ...conversationsMessages,
+  ...diagnosticsMessages,
   ...machinesMessages,
   ...modelSourcesMessages,
   ...onboardingMessages,
