@@ -41,8 +41,8 @@ function entryOf(level: LogLevel, args: readonly unknown[]): LogInput {
 }
 
 /**
- * Listen until the returned function is called. An uncaught error is kept on its way to ending
- * the process, which it still does.
+ * Listen until the returned function is called. An uncaught error or a rejection nobody handles is
+ * kept on its way to ending the process, which it still does.
  */
 export function captureConsole(
   store: DiagnosticsStore,
@@ -58,6 +58,7 @@ export function captureConsole(
       target[name] = own;
     };
   });
+  let rejection = false;
   const crashed = (error: unknown, origin: string): void => {
     const known = error instanceof Error ? error : undefined;
     store.log({
@@ -65,12 +66,25 @@ export function captureConsole(
       source: "host",
       message: `uncaught: ${known?.message ?? String(error)}`,
       detail: known?.stack,
-      attributes: { origin },
+      attributes: { origin: rejection ? "unhandledRejection" : origin },
     });
   };
+  // Bun ends the process on a rejection nobody handles without telling the monitor. Having a
+  // listener would keep it going, so the reason is thrown again: it ends as it would have, by way
+  // of the monitor. With another listener it is that one's to decide, and this only keeps it.
+  const rejected = (reason: unknown): void => {
+    if (process.listenerCount("unhandledRejection") > 1) {
+      crashed(reason, "unhandledRejection");
+      return;
+    }
+    rejection = true;
+    throw reason;
+  };
   process.on("uncaughtExceptionMonitor", crashed);
+  process.on("unhandledRejection", rejected);
   return () => {
     for (const off of offs) off();
     process.off("uncaughtExceptionMonitor", crashed);
+    process.off("unhandledRejection", rejected);
   };
 }

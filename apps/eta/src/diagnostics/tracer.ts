@@ -56,6 +56,11 @@ export function runTracer(
     sessionAttach: ({ meta, session }) => {
       const on = kernelOn(session.kernel.ctx);
       const runs = new Map<string, OpenRun>();
+      /** Whose run it is, on an entry about one. */
+      const about: DiagnosticAttributes = {
+        session: meta.id,
+        ...(meta.agentId === undefined ? {} : { agent: meta.agentId }),
+      };
 
       const start = (runId: string, key: string, span: OpenSpan): void => {
         runs.get(runId)?.inside.set(key, span);
@@ -81,11 +86,13 @@ export function runTracer(
       };
 
       on("turn:run-start", ({ runId, startedAt }) => {
+        const traceId = hex(16);
         runs.set(runId, {
-          traceId: hex(16),
+          traceId,
           root: spanOf("run", "invoke_agent", startedAt, runAttributes(meta)),
           inside: new Map(),
         });
+        store.runStarted({ traceId, startedAt, attributes: about });
       });
       // From the request, not `message:start`: that is when an answer begins, and a refused
       // request never has one.
@@ -159,8 +166,7 @@ export function runTracer(
           traceId: run.traceId,
           spanId: run.root.spanId,
           attributes: {
-            session: meta.id,
-            ...(meta.agentId === undefined ? {} : { agent: meta.agentId }),
+            ...about,
             ...(failure === undefined ? {} : { failure: failure.code }),
           },
         });

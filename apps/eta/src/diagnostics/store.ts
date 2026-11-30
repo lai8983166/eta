@@ -55,6 +55,13 @@ export interface LogInput {
   attributes?: DiagnosticAttributes | undefined;
 }
 
+/** A run that has started: what is said of it should the host not live to see its end. */
+export interface RunInput {
+  traceId: string;
+  startedAt: number;
+  attributes: DiagnosticAttributes;
+}
+
 export type SpanInput = SpanView & { traceId: string };
 
 /** A row as the exporter reads it: the ids OpenTelemetry wants are on it. */
@@ -118,6 +125,11 @@ CREATE TABLE IF NOT EXISTS span (
 CREATE INDEX IF NOT EXISTS span_trace ON span (trace_id);
 CREATE INDEX IF NOT EXISTS span_run ON span (id) WHERE kind = 'run';
 CREATE INDEX IF NOT EXISTS span_ended ON span (ended_at);
+CREATE TABLE IF NOT EXISTS open_run (
+  trace_id TEXT PRIMARY KEY,
+  started_at INTEGER NOT NULL,
+  attributes TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
@@ -193,6 +205,8 @@ export class DiagnosticsStore {
   #sincePrune = 0;
   #complained = false;
   #closed = false;
+  /** Which process is writing, while it has not said that it stops. */
+  #process: string | undefined;
 
   constructor(path: string, now: () => number = Date.now) {
     this.#now = now;
@@ -245,8 +259,77 @@ export class DiagnosticsStore {
     });
   }
 
+  /**
+   * A host starts writing here. One before it that did not stop normally is an entry, and so is each
+   * run it had not finished: a process that is killed says nothing itself.
+   */
+  begin(): void {
+    this.#guard(() => {
+      const before = this.#meta("process");
+      this.#process = randomUUID();
+      this.#setMeta("process", this.#process);
+      if (before !== undefined) {
+        const last = this.#db
+          .query<{ at: number }, []>(
+            "SELECT at FROM log ORDER BY id DESC LIMIT 1",
+          )
+          .get();
+        this.log({
+          level: "warn",
+          source: "host",
+          message: `the host before this one did not stop normally; ${
+            last === null
+              ? "it left no entries"
+              : `its last entry is from ${new Date(last.at).toISOString()}`
+          }`,
+        });
+      }
+      const runs = this.#db
+        .query<
+          { trace_id: string; started_at: number; attributes: string },
+          []
+        >("SELECT * FROM open_run ORDER BY started_at")
+        .all();
+      this.#db.exec("DELETE FROM open_run");
+      for (const run of runs)
+        this.log({
+          level: "warn",
+          source: "run",
+          message: `a run did not finish before the host ended; it started at ${new Date(run.started_at).toISOString()}`,
+          traceId: run.trace_id,
+          attributes: JSON.parse(run.attributes) as DiagnosticAttributes,
+        });
+    });
+  }
+
+  /** The host that began stops, as it was told to. */
+  end(): void {
+    this.#guard(() => {
+      if (this.#process === undefined) return;
+      this.#db
+        .query("DELETE FROM meta WHERE key = 'process' AND value = ?")
+        .run(this.#process);
+      this.#process = undefined;
+    });
+  }
+
+  /** Forgotten again by the span of the run. */
+  runStarted(run: RunInput): void {
+    this.#guard(() => {
+      this.#db
+        .query(
+          "INSERT OR REPLACE INTO open_run (trace_id, started_at, attributes) VALUES (?, ?, ?)",
+        )
+        .run(run.traceId, run.startedAt, JSON.stringify(run.attributes));
+    });
+  }
+
   span(input: SpanInput): void {
     this.#write(() => {
+      if (input.kind === "run")
+        this.#db
+          .query("DELETE FROM open_run WHERE trace_id = ?")
+          .run(input.traceId);
       const secrets = this.#secrets();
       this.#db
         .query(
@@ -523,9 +606,9 @@ export class DiagnosticsStore {
    * something) is not kept: it would go round for ever.
    */
   #write(work: () => void): void {
-    if (this.#closed || this.#writing) return;
+    if (this.#writing) return;
     this.#writing = true;
-    try {
+    this.#guard(() => {
       work();
       this.#sincePrune += 1;
       if (this.#sincePrune >= PRUNE_EVERY) {
@@ -533,15 +616,19 @@ export class DiagnosticsStore {
         this.prune();
       }
       this.#changed();
+    });
+    this.#writing = false;
+  }
+
+  /** Does it, unless the log is closed; what goes wrong is said once and stays here. */
+  #guard(work: () => void): void {
+    if (this.#closed) return;
+    try {
+      work();
     } catch (error) {
-      if (!this.#complained) {
-        this.#complained = true;
-        process.stderr.write(
-          `[eta] the log cannot be kept: ${String(error)}\n`,
-        );
-      }
-    } finally {
-      this.#writing = false;
+      if (this.#complained) return;
+      this.#complained = true;
+      process.stderr.write(`[eta] the log cannot be kept: ${String(error)}\n`);
     }
   }
 }

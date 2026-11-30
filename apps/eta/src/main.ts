@@ -173,6 +173,12 @@ const searxngUrl = values["searxng-url"] ?? process.env.ETA_SEARXNG_URL;
 // Before anything of the host runs: a start that fails is in the log as well.
 const diagnostics = openDiagnostics(dataDir);
 captureConsole(diagnostics);
+// A host that is running beside this one has not stopped, and its place is not taken.
+const beside = await findRunningHost({
+  dataDir,
+  installed: () => Promise.resolve(undefined),
+});
+if (beside === undefined) diagnostics.begin();
 
 const host = await startHost({
   dataDir,
@@ -230,6 +236,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
         source: "host",
         message: `stopped (${signal})`,
       });
+      diagnostics.end();
       diagnostics.close();
       process.exit(0);
     });

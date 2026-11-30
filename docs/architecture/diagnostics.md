@@ -6,7 +6,9 @@ What the host logs, how long its runs took, and the export of both over OpenTele
 
 `captureConsole` (`console.ts`) listens to the process's console, which every part of the host and the libraries in it report through. The console prints as before. A line's source comes from how it starts: `[cpa] …` is `cpa`, `[eta] web: …` is `web`, anything else is `host`. An `Error` among the arguments puts its stack in the entry's detail.
 
-`main.ts` opens the log before the host, so a start that fails is in it: an uncaught error is recorded on its way to ending the process (`uncaughtExceptionMonitor`). Start and stop are entries as well. A host made by a test keeps its own log and does not listen to the console.
+`main.ts` opens the log before the host, so a start that fails is in it. An uncaught error is recorded on its way to ending the process (`uncaughtExceptionMonitor`). Bun does not tell that monitor of a rejection nobody handles, so a listener throws its reason again: it is recorded by the monitor and the process ends with status 1, as it would have (with a second `unhandledRejection` listener in the process it is only recorded, since that listener already keeps the process going). Start and stop are entries as well.
+
+A process that is killed records nothing. While a host runs, `logs.sqlite` holds a mark of it, which its stop takes away; a start that finds one records that the host before it did not stop normally and when the last entry was written, not why. A crash leaves the mark as well. A host that starts beside a running one (found by `running-host.json`) leaves the mark alone. A host made by a test keeps its own log and does not listen to the console.
 
 **Storage**: `<data directory>/logs.sqlite`, apart from `eta.sqlite`. It is written all the time, an upgrade does not back it up, and it can be deleted while no host runs. Kept for 14 days and at most 50,000 rows each of entries and spans. A file that does not open is said on stderr, and that run's log is in memory: the log never keeps the host from starting, and a failed write never reaches whoever was logging.
 
@@ -18,7 +20,7 @@ What the host logs, how long its runs took, and the export of both over OpenTele
 
 `runTracer` (`tracer.ts`) is a session hook that listens to the session's own events, on eta's loop and on external runtimes alike. A run is one trace: `invoke_agent`, and under it a span for each model call (`chat <model>`), tool call (`execute_tool <tool>`) and compaction. Spans hold names, times, token counts and outcomes, with OpenTelemetry's `gen_ai.*` attribute names; not what was said, what a tool was given or what it answered. A tool name that is not shaped like one is `unknown`, since the model writes it. A failed run is also a log entry (`source: run`) with its trace id.
 
-Spans are written when they end, so a run shows once it finished, and a run cut off by a crash does not show. A model call is timed from its request, so the wait for the first token counts; an attempt that was interrupted or retried is a failed span of its own.
+Spans are written when they end, so a run shows once it finished. A run that has started is also in `open_run` until its span is written: what the next host finds there is recorded as an entry (`source: run`) with its start, agent, session and trace id. It is not in the list of runs, since when it ended is not known. A model call is timed from its request, so the wait for the first token counts; an attempt that was interrupted or retried is a failed span of its own.
 
 Sessions on a daemon, and the daemon's own log, are not covered: the events and the console are in that process.
 
