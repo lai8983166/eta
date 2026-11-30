@@ -1,0 +1,611 @@
+/**
+ * Diagnostics: what the host logs and how it is found again, what a run leaves behind, and what
+ * an OpenTelemetry collector (a fake one on loopback) gets of both.
+ */
+import type {
+  DiagnosticsSettings,
+  DiagnosticsStatus,
+  LogPage,
+  ProblemGroup,
+  RunPage,
+  TraceDetail,
+} from "@eta/client-contracts";
+import type { Server } from "bun";
+import type { Client } from "./support/client";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { captureConsole } from "../src/diagnostics/console";
+import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
+import { until } from "./support/client";
+import { tempDir } from "./support/host";
+import { call, say, scriptedModels } from "./support/models";
+import { world } from "./support/world";
+
+const closers: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
+});
+
+function memoryStore(now?: () => number): DiagnosticsStore {
+  const store = new DiagnosticsStore(":memory:", now);
+  closers.push(() => store.close());
+  return store;
+}
+
+const warn = (store: DiagnosticsStore, message: string, source = "web") =>
+  store.log({ level: "warn", source, message });
+
+describe("the log", () => {
+  it("is read newest first, a page at a time", () => {
+    const store = memoryStore();
+    for (const n of [1, 2, 3]) warn(store, `entry ${n}`);
+    const first = store.logs({ limit: 2 });
+    expect(first.entries.map((entry) => entry.message)).toEqual([
+      "entry 3",
+      "entry 2",
+    ]);
+    expect(first.more).toBe(true);
+    const rest = store.logs({ limit: 2, before: first.entries[1]!.id });
+    expect(rest.entries.map((entry) => entry.message)).toEqual(["entry 1"]);
+    expect(rest.more).toBe(false);
+  });
+
+  it("is narrowed to a level and the ones above it", () => {
+    const store = memoryStore();
+    for (const level of ["debug", "info", "warn", "error"] as const)
+      store.log({ level, source: "host", message: level });
+    expect(
+      store.logs({ level: "warn" }).entries.map((entry) => entry.level),
+    ).toEqual(["error", "warn"]);
+  });
+
+  it("finds text in the message, the detail and the source, as it is written", () => {
+    const store = memoryStore();
+    warn(store, "100% full");
+    warn(store, "1000 files", "disk");
+    warn(store, "broke\n    at Reader.open");
+    const found = (search: string) =>
+      store.logs({ search }).entries.map((entry) => entry.message);
+    expect(found("100%")).toEqual(["100% full"]);
+    expect(found("DISK")).toEqual(["1000 files"]);
+    expect(found("reader.open")).toEqual(["broke"]);
+  });
+
+  it("keeps nothing older than two weeks", () => {
+    let now = 0;
+    const store = memoryStore(() => now);
+    warn(store, "old");
+    now = 15 * 24 * 60 * 60 * 1000;
+    warn(store, "new");
+    store.prune();
+    expect(store.logs({}).entries.map((entry) => entry.message)).toEqual([
+      "new",
+    ]);
+  });
+
+  it("does not bring an id back after it was cleared", () => {
+    const store = memoryStore();
+    warn(store, "one");
+    const last = store.lastId("log");
+    store.clear();
+    warn(store, "two");
+    expect(store.logs({}).entries[0]!.id).toBeGreaterThan(last);
+  });
+
+  it("starts on a damaged file, and keeps that run's log in memory", async () => {
+    const dir = await tempDir();
+    await writeFile(
+      join(dir, "logs.sqlite"),
+      "not a database, only text".repeat(50),
+    );
+    const store = openDiagnostics(dir);
+    closers.push(() => store.close());
+    warn(store, "still kept");
+    expect(store.logs({}).entries).toHaveLength(1);
+  });
+});
+
+describe("problems", () => {
+  it("are the warnings and errors that say the same thing, the latest first", () => {
+    const store = memoryStore();
+    warn(store, "could not read https://a.test/1 after 3 tries");
+    warn(store, "could not read https://b.test/2 after 5 tries");
+    store.log({ level: "error", source: "llm", message: "gateway is down" });
+    store.log({ level: "info", source: "host", message: "started" });
+    expect(store.problems()).toMatchObject([
+      { level: "error", source: "llm", count: 1 },
+      {
+        level: "warn",
+        source: "web",
+        count: 2,
+        message: "could not read https://b.test/2 after 5 tries",
+      },
+    ]);
+  });
+
+  it("lead to their entries", () => {
+    const store = memoryStore();
+    warn(store, "took 12 ms");
+    warn(store, "something else");
+    warn(store, "took 90 ms");
+    const [latest] = store.problems();
+    expect(
+      store
+        .logs({ fingerprint: latest!.fingerprint })
+        .entries.map((entry) => entry.message),
+    ).toEqual(["took 90 ms", "took 12 ms"]);
+  });
+});
+
+describe("credentials", () => {
+  it.each([
+    ["Authorization: Bearer abcdefghijkl", "abcdefghijkl"],
+    ["GET https://x.test/?access_token=abcdefgh&page=2", "abcdefgh"],
+    ["https://user:hunter22@x.test/repo.git", "hunter22"],
+    ['{"apiKey":"abcdef123456"}', "abcdef123456"],
+    ["key sk-ant-REDACTED was refused", "REDACTED"],
+    ["opened /share/abcdefghijklmnop/index.html", "abcdefghijklmnop"],
+  ])("%s is kept without its value", (message, secret) => {
+    const store = memoryStore();
+    warn(store, message);
+    expect(store.logs({}).entries[0]!.message).not.toContain(secret);
+  });
+
+  it("the host knows are taken out wherever they are", () => {
+    const store = memoryStore();
+    store.setSecrets(() => ["plain words"]);
+    store.log({
+      level: "warn",
+      source: "web",
+      message: "said plain words",
+      detail: "plain words again",
+      attributes: { header: "plain words" },
+    });
+    expect(JSON.stringify(store.logs({}))).not.toContain("plain words");
+  });
+
+  it("are still taken out, and the entry kept, when they can no longer be read", () => {
+    const store = memoryStore();
+    const read = vi.fn(() => ["plain words"]);
+    store.setSecrets(read);
+    warn(store, "while it runs");
+    read.mockImplementation(() => {
+      throw new Error("Cannot use a closed database");
+    });
+    warn(store, "stopped with plain words");
+    expect(store.logs({}).entries[0]!.message).toBe("stopped with [redacted]");
+  });
+
+  it("do not cost ordinary text anything", () => {
+    const store = memoryStore();
+    const message = "the token gate is on: 3 tokens in https://x.test/a/b";
+    warn(store, message);
+    expect(store.logs({}).entries[0]!.message).toBe(message);
+  });
+});
+
+describe("the console", () => {
+  /** A console that writes nowhere but `lines`, with a store listening to it. */
+  function captured() {
+    const lines: string[] = [];
+    const print = (...args: unknown[]): void => {
+      lines.push(args.join(" "));
+    };
+    const target = { debug: print, info: print, warn: print, error: print };
+    const store = memoryStore();
+    closers.push(captureConsole(store, target));
+    return { target, store, lines };
+  }
+
+  it("still prints, and names where a line comes from", () => {
+    const { target, store, lines } = captured();
+    target.warn("[eta] web: no such host");
+    target.error("[cpa] panic");
+    target.warn("[eta] something happened");
+    expect(lines.join("")).toContain("[eta] web: no such host");
+    expect(store.logs({}).entries).toMatchObject([
+      { level: "warn", source: "host", message: "something happened" },
+      { level: "error", source: "cpa", message: "panic" },
+      { level: "warn", source: "web", message: "no such host" },
+    ]);
+  });
+
+  it("keeps an error's stack under its message", () => {
+    const { target, store } = captured();
+    target.error("[eta] llm: it broke:", new Error("no route"));
+    const [entry] = store.logs({}).entries;
+    expect(entry!.message).toBe("it broke: no route");
+    expect(entry!.detail).toContain("Error: no route");
+  });
+
+  it("does not go round when the store itself says something", () => {
+    const { target, store } = captured();
+    store.onChange(() => target.warn("again"));
+    target.warn("once");
+    expect(store.logs({}).entries).toHaveLength(1);
+  });
+});
+
+/** One request the collector got. */
+interface Received {
+  path: string;
+  headers: Headers;
+  body: unknown;
+}
+
+function collector(answer: () => Response = () => Response.json({})): {
+  url: string;
+  received: Received[];
+  answerWith: (next: () => Response) => void;
+} {
+  const received: Received[] = [];
+  let current = answer;
+  const server: Server<undefined> = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      received.push({
+        path: new URL(request.url).pathname,
+        headers: request.headers,
+        body: await request.json(),
+      });
+      return current();
+    },
+  });
+  closers.push(() => server.stop(true));
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    received,
+    answerWith: (next) => {
+      current = next;
+    },
+  };
+}
+
+const settingsOf = (client: Client) =>
+  client.section<DiagnosticsSettings>("diagnostics", "settings");
+const statusOf = (client: Client) =>
+  client.section<DiagnosticsStatus>("diagnostics", "status");
+
+/** A host whose log the test writes to. */
+async function diagnosed(
+  options: Parameters<typeof world>[0] = {},
+): Promise<{ w: Awaited<ReturnType<typeof world>>; store: DiagnosticsStore }> {
+  const store = memoryStore();
+  const w = await world({ ...options, diagnostics: store });
+  w.client.subscribe("diagnostics");
+  await until(() => settingsOf(w.client) !== undefined);
+  return { w, store };
+}
+
+describe("over the wire", () => {
+  it("says when there is something new, and reads it", async () => {
+    const { w, store } = await diagnosed();
+    const before = statusOf(w.client)!.lastLogId;
+    store.log({ level: "error", source: "llm", message: "gateway is down" });
+    await until(() => statusOf(w.client)!.lastLogId > before);
+    expect(statusOf(w.client)!.errors).toBe(1);
+    const page = (await w.client.call("diagnostics", "logs", {
+      search: "gateway",
+    })) as LogPage;
+    expect(page.entries).toMatchObject([{ message: "gateway is down" }]);
+    const problems = (await w.client.call(
+      "diagnostics",
+      "problems",
+    )) as ProblemGroup[];
+    expect(problems).toMatchObject([{ source: "llm", count: 1 }]);
+  });
+
+  it("refuses a level there is not", async () => {
+    const { w } = await diagnosed();
+    await expect(
+      w.client.call("diagnostics", "logs", { level: "loud" }),
+    ).rejects.toThrow("no such level");
+  });
+
+  it("a report has the build and the latest warnings", async () => {
+    const { w, store } = await diagnosed();
+    warn(store, "no such host");
+    const { text } = (await w.client.call("diagnostics", "report")) as {
+      text: string;
+    };
+    expect(text).toContain("eta-host dev");
+    expect(text).toContain("WARN [web] no such host");
+  });
+});
+
+describe("a run", () => {
+  it("leaves its model calls and tools, with times and without what was said", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say("the private answer")
+        : call("no_such_tool", { secret: "the private argument" }),
+    );
+    const { w, store } = await diagnosed({ models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.send(group.id, "the private question");
+    await until(() => store.runs({}).runs.length > 0);
+
+    const { runs } = (await w.client.call("diagnostics", "runs")) as RunPage;
+    expect(runs[0]).toMatchObject({
+      agentId: ada.id,
+      status: "completed",
+      modelCalls: 2,
+      toolCalls: 1,
+      toolErrors: 1,
+    });
+    const trace = (await w.client.call("diagnostics", "trace", {
+      traceId: runs[0]!.traceId,
+    })) as TraceDetail;
+    expect(trace.spans.map((span) => span.kind)).toEqual([
+      "run",
+      "model",
+      "tool",
+      "model",
+    ]);
+    expect(new Set(trace.spans.slice(1).map((span) => span.parentId))).toEqual(
+      new Set([trace.spans[0]!.spanId]),
+    );
+    expect(JSON.stringify(trace)).not.toContain("private");
+  });
+
+  it("that fails is an error in the log, tied to the run", async () => {
+    const { models } = scriptedModels(() => ({
+      ...say(""),
+      stopReason: "error",
+      errorMessage: "invalid api request",
+    }));
+    const { w, store } = await diagnosed({ models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.send(group.id, "hello");
+    await until(() => store.runs({}).runs.length > 0);
+    const [run] = store.runs({}).runs;
+    expect(run!.status).toBe("failed");
+    expect(store.trace(run!.traceId).logs).toMatchObject([
+      { level: "error", source: "run", attributes: { agent: ada.id } },
+    ]);
+  });
+});
+
+describe("the export", () => {
+  it("is off until a collector is named", async () => {
+    const { w } = await diagnosed();
+    expect(settingsOf(w.client)!.export).toMatchObject({
+      enabled: false,
+      endpoint: "",
+    });
+    await expect(
+      w.client.call("diagnostics", "setExport", { enabled: true }),
+    ).rejects.toThrow("invalid_endpoint");
+  });
+
+  it.each([
+    "collector:4318",
+    "ftp://x.test",
+    "https://user:pass@x.test",
+    "https://x.test/?key=1",
+  ])("refuses the address %s", async (endpoint) => {
+    const { w } = await diagnosed();
+    await expect(
+      w.client.call("diagnostics", "setExport", { endpoint }),
+    ).rejects.toThrow("invalid_endpoint");
+  });
+
+  it("sends what is written from then on, as OTLP, with the headers", async () => {
+    const { url, received } = collector();
+    const { w, store } = await diagnosed();
+    warn(store, "before it was on");
+    await w.client.call("diagnostics", "setHeader", {
+      name: "X-Team",
+      value: "blue-team-value",
+    });
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: `${url}/`,
+      enabled: true,
+    });
+    store.log({
+      level: "error",
+      source: "llm",
+      message: "gateway is down",
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+    });
+    await w.host.product.exporter.flush();
+
+    expect(received.map(({ path }) => path)).toEqual(["/v1/logs"]);
+    expect(received[0]!.headers.get("x-team")).toBe("blue-team-value");
+    expect(received[0]!.headers.get("content-type")).toBe("application/json");
+    expect(received[0]!.body).toMatchObject({
+      resourceLogs: [
+        {
+          resource: {
+            attributes: expect.arrayContaining([
+              { key: "service.name", value: { stringValue: "eta-host" } },
+            ]),
+          },
+          scopeLogs: [
+            {
+              logRecords: [
+                {
+                  severityNumber: 17,
+                  severityText: "ERROR",
+                  body: { stringValue: "gateway is down" },
+                  traceId: "0af7651916cd43dd8448eb211c80319c",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("sends spans under their parent", async () => {
+    const { url, received } = collector();
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+      logs: false,
+    });
+    store.span({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331",
+      parentId: "00f067aa0ba902b7",
+      kind: "tool",
+      name: "execute_tool read",
+      startedAt: 1000,
+      endedAt: 1250,
+      ok: false,
+      attributes: { "gen_ai.tool.name": "read", count: 2 },
+    });
+    warn(store, "not asked for");
+    await w.host.product.exporter.flush();
+
+    expect(received.map(({ path }) => path)).toEqual(["/v1/traces"]);
+    expect(received[0]!.body).toMatchObject({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  spanId: "b7ad6b7169203331",
+                  parentSpanId: "00f067aa0ba902b7",
+                  startTimeUnixNano: "1000000000",
+                  endTimeUnixNano: "1250000000",
+                  attributes: [
+                    { key: "gen_ai.tool.name", value: { stringValue: "read" } },
+                    { key: "count", value: { intValue: "2" } },
+                  ],
+                  status: { code: 2 },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("keeps what a collector that is away did not take, and says why", async () => {
+    const { url, received, answerWith } = collector(
+      () => new Response("", { status: 503 }),
+    );
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    await until(() => statusOf(w.client)!.export.error === "HTTP 503");
+    expect(w.host.product.exporter.status().pending).toBe(1);
+    expect(store.logs({}).entries).toHaveLength(1);
+
+    answerWith(() => Response.json({}));
+    await w.host.product.exporter.flush();
+    expect(received).toHaveLength(2);
+    expect(w.host.product.exporter.status()).toMatchObject({
+      pending: 0,
+      error: null,
+    });
+  });
+
+  it("is not held up by a batch the collector will never take", async () => {
+    const { url, answerWith } = collector(
+      () => new Response("", { status: 400 }),
+    );
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    expect(w.host.product.exporter.status()).toMatchObject({
+      pending: 0,
+      error: "HTTP 400",
+    });
+    answerWith(() => Response.json({}));
+    warn(store, "two");
+    await w.host.product.exporter.flush();
+    expect(w.host.product.exporter.status().error).toBeNull();
+  });
+
+  it("does not follow a redirect with the headers", async () => {
+    const elsewhere = collector();
+    const { url } = collector(() => Response.redirect(elsewhere.url, 307));
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    expect(elsewhere.received).toEqual([]);
+    expect(w.host.product.exporter.status().pending).toBe(1);
+  });
+
+  it("says a header's name and never its value, which the log does not hold either", async () => {
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setHeader", {
+      name: "x-team",
+      value: "blue-team-value",
+    });
+    await until(() => settingsOf(w.client)!.headers.length === 1);
+    expect(settingsOf(w.client)!.headers).toEqual(["x-team"]);
+    warn(store, "sent blue-team-value");
+    expect(store.logs({}).entries[0]!.message).toBe("sent [redacted]");
+    expect(JSON.stringify(w.client.frames)).not.toContain("blue-team-value");
+  });
+
+  it.each([
+    ["content-type", "text/plain"],
+    ["two words", "value"],
+    ["x-team", "one\r\nx-other: two"],
+  ])("refuses the header %s", async (name, value) => {
+    const { w } = await diagnosed();
+    await expect(
+      w.client.call("diagnostics", "setHeader", { name, value }),
+    ).rejects.toThrow("invalid_header");
+  });
+
+  it("is tried before it is on, and the answer is said", async () => {
+    const { url, received, answerWith } = collector();
+    const { w } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", { endpoint: url });
+    expect(await w.client.call("diagnostics", "testExport")).toEqual({
+      ok: true,
+    });
+    expect(received).toHaveLength(1);
+    answerWith(() => new Response("", { status: 401 }));
+    expect(await w.client.call("diagnostics", "testExport")).toEqual({
+      ok: false,
+      error: "HTTP 401",
+    });
+  });
+
+  it("says how many a collector left out", async () => {
+    const { url } = collector(() =>
+      Response.json({
+        partialSuccess: { rejectedLogRecords: "1", errorMessage: "too old" },
+      }),
+    );
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    expect(w.host.product.exporter.status()).toMatchObject({
+      pending: 0,
+      error: "the collector left out 1: too old",
+    });
+  });
+});

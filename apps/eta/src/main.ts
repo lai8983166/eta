@@ -38,6 +38,8 @@ import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
 import { loadMigrations } from "./db";
+import { captureConsole } from "./diagnostics/console";
+import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
 import { COMPILED, embeddedFiles } from "./resources";
@@ -164,8 +166,13 @@ if (listen === "tailscale") {
 const publicUrl = values["public-url"] ?? process.env.ETA_PUBLIC_URL;
 const searxngUrl = values["searxng-url"] ?? process.env.ETA_SEARXNG_URL;
 
+// Before anything of the host runs: a start that fails is in the log as well.
+const diagnostics = openDiagnostics(dataDir);
+captureConsole(diagnostics);
+
 const host = await startHost({
   dataDir,
+  diagnostics,
   port,
   hostname: listen,
   // The tailnet's computers can be found and added as machines, and the user's own let in.
@@ -213,7 +220,15 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (closing) return;
     closing = true;
     forget();
-    void host.close().then(() => process.exit(0));
+    void host.close().then(() => {
+      diagnostics.log({
+        level: "info",
+        source: "host",
+        message: `stopped (${signal})`,
+      });
+      diagnostics.close();
+      process.exit(0);
+    });
   });
 }
 
@@ -235,5 +250,11 @@ console.log(
       ),
   }),
 );
+
+diagnostics.log({
+  level: "info",
+  source: "host",
+  message: `${VERSION_LINE} listening on ${host.hostname}:${String(host.port)}`,
+});
 
 listenForStop();

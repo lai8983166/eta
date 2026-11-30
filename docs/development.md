@@ -27,6 +27,7 @@ Architecture notes:
 - [Access control](architecture/access.md): origin checks, token gate, capability routing
 - [LLM gateway](architecture/llm-gateway.md): subscription accounts (Codex, Grok) and Gemini keys, CLIProxyAPI run as a child process of the host
 - [Web](architecture/web.md): `web_fetch` and `web_search`, in the host process; SSRF guard, paging, the SearXNG it runs
+- [Diagnostics](architecture/diagnostics.md): the host's log, its runs' timings, the OpenTelemetry export
 - [Tasks](architecture/tasks.md): an agent proposes, the user confirms, the same agent executes in a fresh session
 - [Tasks, artifacts and routines](architecture/tasks-artifacts-routines.md)
 - [TUI](architecture/tui.md): the terminal interface `eta`, its connection, settings files and how to add a command or a screen; [commands](tui/commands.md)

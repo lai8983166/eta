@@ -18,7 +18,6 @@ import type { CpaServer } from "@cpajs/cpa/server";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
-import process from "node:process";
 import { startServer } from "@cpajs/cpa/server";
 import { ETA_USER_AGENT } from "@eta/server";
 import { embeddedFiles, unpack } from "../resources";
@@ -202,8 +201,10 @@ async function launch(
         level === undefined
           ? stream === "stderr"
           : level !== "info" && level !== "debug"
-      )
-        process.stderr.write(`[cpa] ${line}\n`);
+      ) {
+        if (level === "warn") console.warn(`[cpa] ${line}`);
+        else console.error(`[cpa] ${line}`);
+      }
     },
   });
 }

@@ -9,6 +9,7 @@ No second root is allowed here. There used to be a `--data-dir`: it only moved c
 ```text
 <data directory>/
   eta.sqlite(-wal, -shm)    product database
+  logs.sqlite(-wal, -shm)   the host's log and its runs' timings (see [diagnostics](diagnostics.md)); can be deleted while no host runs
   config.json               upstream settings (models, providers, etc.; maintained by the providers plugin)
   llm/                      state of the LLM gateway: auths/ credentials, models.json, config.yaml (CPA's config, including the Gemini key)
   unpacked/<name>-<content hash>/   files for the packaged host, unpacked on first use: cpa-…/ (CLIProxyAPI and cpa-launcher), daemon-…/ (the build for machines). Delete them and they are unpacked again; directories from old versions are cleaned up automatically

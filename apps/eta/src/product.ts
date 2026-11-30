@@ -26,6 +26,7 @@ import type {
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { DiagnosticsStore } from "./diagnostics/store";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type { MachineRecord } from "./machines/store";
@@ -37,7 +38,7 @@ import type { SessionHooks } from "./session-hooks";
 import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
-import { homedir, hostname, platform } from "node:os";
+import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
 import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
@@ -81,6 +82,10 @@ import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
 import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
+import { EncryptedCredentialTable } from "./credentials/table";
+import { Exporter } from "./diagnostics/exporter";
+import { diagnosticsPlugin } from "./diagnostics/plugin";
+import { runTracer } from "./diagnostics/tracer";
 import { Inbox } from "./inbox/inbox";
 import { inboxPlugin } from "./inbox/plugin";
 import { InteractionStore } from "./inbox/store";
@@ -150,6 +155,7 @@ import { upgradePlugin, upgradeRoutes } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { entryOf } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
+import { VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
 import { webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
@@ -256,6 +262,8 @@ export interface Product {
   /** What puts quiet finished tasks away; `sweep()` for a test whose timer is off. */
   readonly archiver: TaskArchiver;
   readonly draftExpirer: TaskDraftExpirer;
+  /** Sends the log and the runs' timings to the user's collector. */
+  readonly exporter: Exporter;
   /** The links to other machines. */
   readonly hub: MachineHub;
   /** El Capitan's product service and its supervisor. */
@@ -313,6 +321,8 @@ const MOUNT_TIMEOUT_MS = 10_000;
 export function createProduct(options: {
   db: Database;
   dataDir: string;
+  /** The host's log and its runs' timings; whoever opened it closes it. */
+  diagnostics: DiagnosticsStore;
   warn: (message: string) => void;
   /** The interface the host listens on, for the address a new machine is told to dial. */
   hostname?: string | undefined;
@@ -371,7 +381,7 @@ export function createProduct(options: {
   /** Test tuning for built-in local file & directory change-monitoring triggers. */
   fileWatch?: FileWatchTuning | undefined;
 }): Product {
-  const { db, dataDir, warn } = options;
+  const { db, dataDir, diagnostics, warn } = options;
   const captainOn = options.captain !== false;
   const agents = new AgentStore(db);
   const machines = new MachineStore(db);
@@ -575,6 +585,13 @@ export function createProduct(options: {
       : { maxBatch: options.routines.maxBatch }),
   });
   const secretKey = loadSecretKey(dataDir);
+  const exporter = new Exporter({
+    store: diagnostics,
+    settings: new SettingStore(db),
+    credentials: new EncryptedCredentialTable(db, secretKey),
+    resource: { version: VERSION, os: platform() },
+    changed: () => wire?.pushNow("diagnostics"),
+  });
   const rssTriggers = new RssTriggerProvider({
     settings: new SettingStore(db),
     now: options.rss?.now ?? now,
@@ -796,6 +813,11 @@ export function createProduct(options: {
     fetchFn: mcp.refreshFetch,
   });
   later.plugins = plugins;
+  diagnostics.setSecrets(() => [
+    ...(options.accessToken === undefined ? [] : [options.accessToken]),
+    ...exporter.secrets(),
+    ...plugins.redactionsFor(undefined).map(({ value }) => value),
+  ]);
   const router = new RemoteSessionsRouter({
     conversations,
     runs: runRows,
@@ -1271,6 +1293,7 @@ export function createProduct(options: {
     },
     ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
     { sessionTools: widgetSessionTools() },
+    runTracer(diagnostics),
   ];
   // What the product's tools are, as a daemon's sessions get them (specs the daemon calls back).
   later.hooks = combineSessionHooks(productHooks);
@@ -1282,6 +1305,7 @@ export function createProduct(options: {
     board,
     archiver,
     draftExpirer,
+    exporter,
     hub,
     captain,
     captainSupervisor,
@@ -1314,6 +1338,7 @@ export function createProduct(options: {
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
     },
     close: async () => {
+      await exporter.close();
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();
@@ -1357,6 +1382,7 @@ export function createProduct(options: {
         "artifacts",
         "inbox",
         "usage",
+        "diagnostics",
         "plugins",
         "mcp",
         "skills",
@@ -1720,6 +1746,27 @@ export function createProduct(options: {
         ),
       );
       server.mount("usage", usagePlugin(usage, applied("usage")));
+      server.mount(
+        "diagnostics",
+        diagnosticsPlugin(
+          {
+            store: diagnostics,
+            exporter,
+            about: () => [
+              VERSION_LINE,
+              `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,
+              ...server
+                .mounted()
+                .flatMap((plugin) =>
+                  plugin.error === undefined
+                    ? []
+                    : [`plugin ${plugin.name}: ${plugin.error}`],
+                ),
+            ],
+          },
+          applied("diagnostics"),
+        ),
+      );
       server.mount(
         "upgrade",
         upgradePlugin(
