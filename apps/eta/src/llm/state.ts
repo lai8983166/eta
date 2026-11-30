@@ -16,7 +16,7 @@ import type {
   AuthFileEntry,
   CooldownReason,
   CooldownView,
-} from "@cpajs/cpa/client";
+} from "@cpajs/cpa-lite/client";
 import type {
   LlmConnection,
   LlmModelStatus,

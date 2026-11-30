@@ -6,7 +6,7 @@
  * target's views. Nothing here is kept but the models seen so far (`models.json`, so a model
  * stays listed after its account goes) and the outcome of the latest check of each account.
  */
-import type { CpaClient, ModelInfo } from "@cpajs/cpa/client";
+import type { CpaClient, ModelInfo } from "@cpajs/cpa-lite/client";
 import type {
   LlmConnection,
   LlmConnector,
@@ -20,7 +20,7 @@ import type {
 import type { Connector, KeyGroups } from "./connectors";
 import type { Connection } from "./state";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { CpaHttpError } from "@cpajs/cpa/client";
+import { CpaHttpError } from "@cpajs/cpa-lite/client";
 import { billingRetryAt, isMonthDuration } from "@eta/client-contracts";
 import { excludesAll, updateKeys } from "./connectors";
 import { codeOf, LlmError, notFound, problem } from "./problems";

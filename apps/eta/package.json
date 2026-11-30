@@ -17,8 +17,8 @@
     "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD"
   },
   "dependencies": {
-    "@cpajs/codex-auth": "0.1.0-rc.9",
-    "@cpajs/cpa": "0.1.0-rc.9",
+    "@cpajs/codex-auth": "0.1.0",
+    "@cpajs/cpa-lite": "0.1.0",
     "@earendil-works/pi-ai": "0.85.1",
     "@eta/client-contracts": "*",
     "@eta/client-wire-proto": "*",

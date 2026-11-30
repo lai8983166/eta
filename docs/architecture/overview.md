@@ -9,7 +9,7 @@ Client (apps/client)
 Main node  apps/eta                              ← the only process; SQLite + files in one data directory
    ├─ Upstream floor  packages/eta-server: sessions, providers, settings, personas
    ├─ Product plugins  agents machines projects conversations inbox usage diagnostics tasks artifacts routines [llm]
-   ├─ LLM gateway  apps/eta/src/llm: CLIProxyAPI child process (@cpajs/cpa) with accounts, directories, and quotas (subscription accounts, Gemini key)
+   ├─ LLM gateway  apps/eta/src/llm: CLIProxyAPI child process (@cpajs/cpa-lite) with accounts, directories, and quotas (subscription accounts, Gemini key)
    ├─ Web reading    apps/eta/src/web: web_fetch / web_search, calls the sex library in-process; the managed SearXNG is a child process (see [Web reading and search](web.md))
    ├─ Local sessions  harness (packages/eta-core, eta-harness…) runs directly in-process
    │

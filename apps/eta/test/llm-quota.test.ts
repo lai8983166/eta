@@ -1,4 +1,4 @@
-import type { CpaClient } from "@cpajs/cpa/client";
+import type { CpaClient } from "@cpajs/cpa-lite/client";
 import type { Connection } from "../src/llm/state";
 import { describe, expect, it, vi } from "vitest";
 import { Codex } from "../src/llm/codex";

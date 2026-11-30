@@ -30,7 +30,9 @@
  * which is how a fork's builds come to follow the fork.
  *
  * The cpajs platform packages are external to the bundle: their table names every platform, the
- * install has one, and the compiled host is handed its binary by path instead.
+ * install has one, and the compiled host is handed its binary by path instead. `@cpajs/cpa-lite`
+ * is `@cpajs/cpa`'s code, so its table names the full build's packages (`@cpajs/<platform>`) as
+ * well as the lite ones it installs (`@cpajs/lite-<platform>`).
  */
 import {
   cpSync,
@@ -105,7 +107,9 @@ const commit = (
   .trim();
 
 // cpajs's own lookup, from where the host resolves it: the binary of the installed platform.
-const server = (await import(Bun.resolveSync("@cpajs/cpa/server", app))) as {
+const server = (await import(
+  Bun.resolveSync("@cpajs/cpa-lite/server", app)
+)) as {
   resolveBinary: () => { path: string };
 };
 const cpa = server.resolveBinary().path;
@@ -125,7 +129,12 @@ const externals = [
   "freebsd",
   "openbsd",
   "netbsd",
-].flatMap((os) => ["--external", `@cpajs/${os}-*`]);
+].flatMap((os) => [
+  "--external",
+  `@cpajs/${os}-*`,
+  "--external",
+  `@cpajs/lite-${os}-*`,
+]);
 const upstream = process.env.ETA_HOST_UPSTREAM?.trim();
 const defines = [
   `ETA_HOST_VERSION=${JSON.stringify(version)}`,

@@ -5,7 +5,7 @@
 #
 # Build context: the repository root. The host runs from source (nothing in apps/eta is
 # compiled) and the web is built. The LLM gateway's CLIProxyAPI binary comes with
-# `bun install`, as the platform package of `@cpajs/cpa`.
+# `bun install`, as the platform package of `@cpajs/cpa-lite`.
 ARG BUN_VERSION=1.4.3
 
 FROM oven/bun:${BUN_VERSION} AS web

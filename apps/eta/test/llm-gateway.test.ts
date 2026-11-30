@@ -222,6 +222,25 @@ describe("the gateway's accounts", () => {
     });
   }, 60_000);
 
+  it("keep the identity CPA gives itself across restarts", async () => {
+    const dataDir = await tempDir("eta-llm-");
+    const config = join(dataDir, "llm", "config.yaml");
+    // CPA writes it into its config once it is up.
+    const serverId = async () => {
+      let id: string | undefined;
+      await until(async () => {
+        id = /server-id:\s*(\S+)/.exec(await readFile(config, "utf8"))?.[1];
+        return id !== undefined;
+      });
+      return id;
+    };
+    const first = await open(dataDir, {});
+    const id = await serverId();
+    await first.close();
+    await open(dataDir, {});
+    expect(await serverId()).toBe(id);
+  }, 60_000);
+
   it("move the Go gateway's providers.json into CPA's config", async () => {
     const dataDir = await tempDir("eta-llm-");
     const stateDir = join(dataDir, "llm");
