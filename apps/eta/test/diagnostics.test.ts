@@ -155,8 +155,15 @@ describe("credentials", () => {
     ["Authorization: Token abcdef123456", "abcdef123456"],
     ["Cookie: theme=dark; session=abcdef123456", "abcdef123456"],
     ["cloning https://abcdef123456@x.test/repo.git", "abcdef123456"],
-    ["POST /hooks/abcdefghijklmnop", "abcdefghijklmnop"],
-    ["opened /share/abcdefghijklmnop/index.html", "abcdefghijklmnop"],
+    ["POST /hooks/abcdefghijklmnopqrstuvwxyz012345", "abcdefghijklmnop"],
+    [
+      "opened url=/share/abcdefghijklmnopqrstuvwxyz0123456789abcdefg/index.html",
+      "abcdefghijklmnop",
+    ],
+    [
+      "GET x.test:80/preview/v1-abc.1796000000.abcdefghijklmnopqrstuvwxyz/",
+      "abcdefghijklmnop",
+    ],
   ])("%s is kept without its value", (message, secret) => {
     const store = memoryStore();
     warn(store, message);
