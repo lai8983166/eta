@@ -130,6 +130,7 @@ test("a run opens its timeline with its entries, and back returns to the runs", 
   await app.waitFor("text:Model sonnet");
   expect(app.shows("text:Tool bash")).toBe(true);
   expect(app.shows("text:1,200 tokens in · 34 out")).toBe(true);
+  expect(app.shows("text:exit status 2")).toBe(true);
   expect(app.shows("text:model refused")).toBe(true);
   await app.press("label:Back");
   await app.waitFor("text:Model sonnet", { state: "gone" });

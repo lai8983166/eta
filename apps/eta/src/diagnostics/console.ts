@@ -8,6 +8,7 @@ import type { LogLevel } from "@eta/client-contracts";
 import type { DiagnosticsStore, LogInput } from "./store";
 import process from "node:process";
 import { format } from "node:util";
+import { errorDetail } from "./errors";
 
 const METHODS = [
   "debug",
@@ -36,7 +37,7 @@ function entryOf(level: LogLevel, args: readonly unknown[]): LogInput {
     level,
     source,
     message,
-    detail: args.find((arg) => arg instanceof Error)?.stack,
+    detail: errorDetail(args.find((arg) => arg instanceof Error)),
   };
 }
 
@@ -58,27 +59,25 @@ export function captureConsole(
       target[name] = own;
     };
   });
-  let rejection = false;
   const crashed = (error: unknown, origin: string): void => {
     const known = error instanceof Error ? error : undefined;
     store.log({
       level: "error",
       source: "host",
       message: `uncaught: ${known?.message ?? String(error)}`,
-      detail: known?.stack,
-      attributes: { origin: rejection ? "unhandledRejection" : origin },
+      detail: errorDetail(error),
+      attributes: { origin },
     });
   };
   // Bun ends the process on a rejection nobody handles without telling the monitor. Having a
-  // listener would keep it going, so the reason is thrown again: it ends as it would have, by way
-  // of the monitor. With another listener it is that one's to decide, and this only keeps it.
+  // listener would keep it going, so this one takes itself away and rejects again: the process ends
+  // as it would have, with everything Bun prints. Another listener's decision is left to it.
   const rejected = (reason: unknown): void => {
-    if (process.listenerCount("unhandledRejection") > 1) {
-      crashed(reason, "unhandledRejection");
-      return;
-    }
-    rejection = true;
-    throw reason;
+    crashed(reason, "unhandledRejection");
+    process.off("unhandledRejection", rejected);
+    if (process.listenerCount("unhandledRejection") === 0)
+      void Promise.reject(reason);
+    else process.on("unhandledRejection", rejected);
   };
   process.on("uncaughtExceptionMonitor", crashed);
   process.on("unhandledRejection", rejected);

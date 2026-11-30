@@ -33,7 +33,7 @@ import type { SessionManagerOptions } from "./manager";
 import type { EtaConfig } from "./providers/config-types";
 import type { Settings } from "./settings";
 import type { SessionMeta } from "./store";
-import type { WireServer, WireServerOptions } from "./transport";
+import type { TransportDeps, WireServer, WireServerOptions } from "./transport";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -141,6 +141,8 @@ export interface AssembleOptions {
     | ((meta: SessionMeta, message: AssistantMessage) => void)
     | undefined;
   sessionAttach?: SessionManagerOptions["sessionAttach"] | undefined;
+  /** Told of connections that come and go, and of calls that fail. */
+  observe?: TransportDeps["observe"];
   warn?: ((message: string) => void) | undefined;
 }
 
@@ -534,7 +536,7 @@ export async function assembleServer(
     ...manager.mounted(),
   ];
   const server = serveWire(
-    { wire, mounted: listMounted, warn },
+    { wire, mounted: listMounted, warn, observe: options.observe },
     {
       port: options.port ?? 0,
       ...(options.hostname === undefined ? {} : { hostname: options.hostname }),

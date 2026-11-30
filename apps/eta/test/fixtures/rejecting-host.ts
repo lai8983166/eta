@@ -6,4 +6,6 @@ import { openDiagnostics } from "../../src/diagnostics/store";
 captureConsole(openDiagnostics(process.argv[2]!));
 // Were the rejection swallowed, the process would go on and end well.
 setTimeout(() => process.exit(0), 5000);
-void Promise.reject(new Error("nobody waited"));
+void Promise.reject(
+  new Error("nobody waited", { cause: new Error("the real reason") }),
+);

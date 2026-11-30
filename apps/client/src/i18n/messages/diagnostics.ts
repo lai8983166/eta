@@ -86,6 +86,8 @@ export const diagnosticsMessages = {
   diagnosticsModelSpan: ["Model {{name}}", "模型 {{name}}"],
   diagnosticsTool: ["Tool", "工具"],
   diagnosticsToolSpan: ["Tool {{name}}", "工具 {{name}}"],
+  diagnosticsUnknownTool: ["no such tool", "没有这个工具"],
+  diagnosticsExit: ["exit status {{code}}", "退出码 {{code}}"],
   diagnosticsSpanFailed: ["failed", "失败"],
   diagnosticsTokens: [
     "{{input}} tokens in · {{output}} out",

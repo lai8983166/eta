@@ -125,6 +125,7 @@ const traces: Record<string, SpanView[]> = {
       startedAt: now,
       endedAt: now,
       ok: false,
+      attributes: { "error.type": "exit", "process.exit.code": 2 },
     }),
   ],
   "trace-2": [

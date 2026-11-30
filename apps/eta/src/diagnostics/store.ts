@@ -62,6 +62,13 @@ export interface RunInput {
   attributes: DiagnosticAttributes;
 }
 
+/** What a running host notes of itself. */
+interface Alive {
+  pid: number;
+  at: number;
+  rss: number;
+}
+
 export type SpanInput = SpanView & { traceId: string };
 
 /** A row as the exporter reads it: the ids OpenTelemetry wants are on it. */
@@ -175,6 +182,8 @@ function fingerprintOf(
   return Bun.hash(`${level}\n${source}\n${shape}`).toString(36);
 }
 
+const iso = (at: number): string => new Date(at).toISOString();
+
 const clip = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max)}…` : text;
 
@@ -263,7 +272,10 @@ export class DiagnosticsStore {
    * A host starts writing here. One before it that did not stop normally is an entry, and so is each
    * run it had not finished: a process that is killed says nothing itself.
    */
-  begin(): void {
+  begin(
+    crashReport: (pid: number, aliveAt: number) => string | undefined = () =>
+      undefined,
+  ): void {
     this.#guard(() => {
       const before = this.#meta("process");
       this.#process = randomUUID();
@@ -274,14 +286,27 @@ export class DiagnosticsStore {
             "SELECT at FROM log ORDER BY id DESC LIMIT 1",
           )
           .get();
+        const alive = this.#lastAlive();
+        const report =
+          alive === undefined ? undefined : crashReport(alive.pid, alive.at);
         this.log({
           level: "warn",
           source: "host",
-          message: `the host before this one did not stop normally; ${
+          message: [
+            "the host before this one did not stop normally",
             last === null
               ? "it left no entries"
-              : `its last entry is from ${new Date(last.at).toISOString()}`
-          }`,
+              : `its last entry is from ${iso(last.at)}`,
+            ...(alive === undefined
+              ? []
+              : [`it was last alive at ${iso(alive.at)}`]),
+          ].join("; "),
+          attributes: {
+            ...(alive === undefined
+              ? {}
+              : { pid: alive.pid, rssMb: Math.round(alive.rss / 1024 / 1024) }),
+            ...(report === undefined ? {} : { crashReport: report }),
+          },
         });
       }
       const runs = this.#db
@@ -295,10 +320,19 @@ export class DiagnosticsStore {
         this.log({
           level: "warn",
           source: "run",
-          message: `a run did not finish before the host ended; it started at ${new Date(run.started_at).toISOString()}`,
+          message: `a run did not finish before the host ended; it started at ${iso(run.started_at)}`,
           traceId: run.trace_id,
           attributes: JSON.parse(run.attributes) as DiagnosticAttributes,
         });
+    });
+  }
+
+  /** The host that began still runs. One row, written over. */
+  alive(rss: number): void {
+    this.#guard(() => {
+      if (this.#process === undefined) return;
+      const note: Alive = { pid: process.pid, at: this.#now(), rss };
+      this.#setMeta("alive", JSON.stringify(note));
     });
   }
 
@@ -378,6 +412,16 @@ export class DiagnosticsStore {
       entries: rows.slice(0, limit).map(logOf),
       more: rows.length > limit,
     };
+  }
+
+  /** What the host said of itself starting, stopping and being alive, the latest first. */
+  lifecycle(limit: number): LogEntry[] {
+    return this.#db
+      .query<LogRow, [number]>(
+        "SELECT * FROM log WHERE source = 'host' ORDER BY id DESC LIMIT ?",
+      )
+      .all(limit)
+      .map(logOf);
   }
 
   /** Warnings and errors, those that say the same thing as one, the latest first. */
@@ -579,6 +623,11 @@ export class DiagnosticsStore {
       // What a stopping host, or one that failed to start, still says has to be kept.
     }
     return this.#knownSecrets;
+  }
+
+  #lastAlive(): Alive | undefined {
+    const note = this.#meta("alive");
+    return note === undefined ? undefined : (JSON.parse(note) as Alive);
   }
 
   #meta(key: string): string | undefined {

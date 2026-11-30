@@ -21,10 +21,20 @@ afterEach(() => {
 });
 
 /** A host of its own home, once it says it is ready. */
-async function startMain(home: string): Promise<ChildProcess> {
+async function startMain(
+  home: string,
+  before: readonly string[] = [],
+): Promise<ChildProcess> {
   const child = spawn(
     process.execPath,
-    [fixture("../src/main.ts"), "--port", "0", "--no-llm", "--no-web"],
+    [
+      ...before,
+      fixture("../src/main.ts"),
+      "--port",
+      "0",
+      "--no-llm",
+      "--no-web",
+    ],
     {
       stdio: ["ignore", "pipe", "pipe"],
       env: {
@@ -76,6 +86,7 @@ it("an unhandled rejection is logged, and still ends the process as a failure", 
   const [code] = (await once(child, "exit")) as [number | null];
   expect(code).toBe(1);
   expect(stderr).toContain("nobody waited");
+  expect(stderr).toContain("the real reason");
   const entries = logged(dataDir);
   expect(entries).toMatchObject([
     {
@@ -85,6 +96,7 @@ it("an unhandled rejection is logged, and still ends the process as a failure", 
     },
   ]);
   expect(entries[0]!.detail).toContain("rejecting-host");
+  expect(entries[0]!.detail).toContain("Caused by: Error: the real reason");
 }, 60_000);
 
 // Windows has no signals to send: a stop there comes over the stop pipe.
@@ -92,19 +104,35 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
   it("says that a killed host did not stop normally, and when it last wrote", async () => {
     const home = await tempDir("eta-death-");
     const dataDir = join(home, ".eta");
-    await end(await startMain(home), "SIGKILL");
+    const killed = await startMain(home);
+    await end(killed, "SIGKILL");
     const last = logged(dataDir).at(-1)!;
     await end(await startMain(home), "SIGTERM");
     const entries = logged(dataDir);
     expect(notStopped(entries)).toMatchObject([
-      { level: "warn", source: "host" },
+      { level: "warn", source: "host", attributes: { pid: killed.pid } },
     ]);
+    expect(notStopped(entries)[0]!.message).toContain("it was last alive at");
     expect(notStopped(entries)[0]!.message).toContain(
       new Date(last.at).toISOString(),
     );
     expect(entries.indexOf(notStopped(entries)[0]!)).toBe(
       entries.findIndex(({ id }) => id === last.id) + 1,
     );
+  }, 120_000);
+
+  it("has what held the event loop", async () => {
+    const home = await tempDir("eta-death-");
+    const child = await startMain(home, [
+      "--preload",
+      fixture("fixtures/block-event-loop.ts"),
+    ]);
+    const dataDir = join(home, ".eta");
+    await until(
+      () => logged(dataDir).some(({ message }) => message.includes("blocked")),
+      30_000,
+    );
+    await end(child, "SIGTERM");
   }, 120_000);
 
   it("says nothing after a host that stopped", async () => {

@@ -86,11 +86,23 @@ interface Connection extends MachineLink {
   gone: boolean;
 }
 
+export type LinkEvent =
+  | { machineId: string; online: true }
+  | {
+      machineId: string;
+      online: false;
+      reason: string;
+      /** The WebSocket close code, when the daemon's side ended it. */
+      code?: number | undefined;
+    };
+
 export interface MachineHubOptions {
   machines: MachineStore;
   /** The machines moved (status, facts). */
   changed: () => void;
   warn: (message: string) => void;
+  /** Told when a machine's link comes up or is over. */
+  linked?: ((event: LinkEvent) => void) | undefined;
   /** How long the link may be silent. Defaults to the link's own limit. */
   silenceMs?: number | undefined;
   now?: (() => number) | undefined;
@@ -308,7 +320,8 @@ export class MachineHub {
       if (connection.approved) void this.#activate(connection);
       return {
         message: (text) => peer.receive(text),
-        close: () => this.#gone(connection, "the daemon closed the link"),
+        close: (code) =>
+          this.#gone(connection, "the daemon closed the link", code),
       };
     },
   };
@@ -364,6 +377,7 @@ export class MachineHub {
       }
       machines.setStatus(connection.machineId, "online", Date.now());
       connection.ready = true;
+      this.#options.linked?.({ machineId: connection.machineId, online: true });
       this.#options.changed();
       for (const listener of this.#ready) listener(connection);
     } catch (error) {
@@ -492,7 +506,7 @@ export class MachineHub {
   }
 
   /** A connection is over, however it ended. */
-  #gone(connection: Connection, reason: string): void {
+  #gone(connection: Connection, reason: string, code?: number): void {
     if (connection.gone) return;
     connection.gone = true;
     connection.peer.markLost(reason);
@@ -507,6 +521,12 @@ export class MachineHub {
       machines.setStatus(connection.machineId, "offline", Date.now());
     this.#options.changed();
     if (connection.ready) {
+      this.#options.linked?.({
+        machineId: connection.machineId,
+        online: false,
+        reason,
+        code,
+      });
       for (const listener of this.#lost) listener(connection.machineId, reason);
     }
   }

@@ -368,6 +368,16 @@ function SpanRow(props: {
         })
       : "";
   };
+  /** What kind of failure it was, where the host could tell. */
+  const failure = () => {
+    const kind = span().attributes["error.type"];
+    if (kind === "unknown_tool") return uiText("diagnosticsUnknownTool");
+    if (kind === "exit")
+      return uiText("diagnosticsExit", {
+        code: span().attributes["process.exit.code"],
+      });
+    return kind === undefined || kind === "tool_error" ? "" : String(kind);
+  };
   const name = () => (
     <View
       style={
@@ -379,9 +389,9 @@ function SpanRow(props: {
       <Label variant="small" tone={span().ok ? "ink" : "red"} lines={1}>
         {spanName(span())}
       </Label>
-      <If when={tokens()}>
+      <If when={tokens() || failure()}>
         <Label variant="caption" tone="muted" lines={1}>
-          {tokens()}
+          {[failure(), tokens()].filter(Boolean).join(" · ")}
         </Label>
       </If>
     </View>
@@ -422,6 +432,7 @@ function SpanRow(props: {
         spanName(span()),
         took(),
         span().ok ? "" : uiText("diagnosticsSpanFailed"),
+        failure(),
         tokens(),
       ]
         .filter(Boolean)

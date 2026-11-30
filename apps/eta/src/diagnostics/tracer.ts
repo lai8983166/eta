@@ -25,6 +25,8 @@ interface OpenRun {
   root: OpenSpan;
   /** The spans going on inside it, by what ends them. */
   inside: Map<string, OpenSpan>;
+  /** The kind of failure it ended on. */
+  failure?: string;
 }
 
 const hex = (bytes: number): string => randomBytes(bytes).toString("hex");
@@ -35,6 +37,20 @@ const spanOf = (
   startedAt: number,
   attributes: DiagnosticAttributes = {},
 ): OpenSpan => ({ spanId: hex(8), kind, name, startedAt, attributes });
+
+/** The kind of failure a tool's answer is, and the status a command ended with; not its words. */
+function toolFailure(result: unknown): DiagnosticAttributes {
+  const { content, details } = (result ?? {}) as {
+    content?: unknown;
+    details?: { exitCode?: unknown } | null;
+  };
+  if (typeof content === "string" && content.startsWith("unknown tool:"))
+    return { "error.type": "unknown_tool" };
+  const status = details?.exitCode;
+  return typeof status === "number"
+    ? { "error.type": "exit", "process.exit.code": status }
+    : { "error.type": "tool_error" };
+}
 
 /** The model writes the name of the tool it calls, and may write anything. */
 const toolOf = (name: string): string =>
@@ -126,6 +142,7 @@ export function runTracer(
           "gen_ai.usage.cache_read.input_tokens": usage.cacheRead,
           "gen_ai.usage.cache_creation.input_tokens": usage.cacheWrite,
           "eta.stop_reason": message.stopReason,
+          ...(ok ? {} : { "error.type": message.stopReason }),
         });
       });
       on("tool:start", ({ runId, toolCallId, toolName }) =>
@@ -139,8 +156,13 @@ export function runTracer(
           }),
         ),
       );
-      on("tool:end", ({ runId, toolCallId, isError }) =>
-        end(runId, `tool:${toolCallId}`, !isError),
+      on("tool:end", ({ runId, toolCallId, isError, result }) =>
+        end(
+          runId,
+          `tool:${toolCallId}`,
+          !isError,
+          isError ? toolFailure(result) : {},
+        ),
       );
       on("compaction:start", ({ runId, reason, startedAt }) =>
         start(
@@ -159,6 +181,7 @@ export function runTracer(
       on("turn:run-failed", ({ runId, error, failure }) => {
         const run = runs.get(runId);
         if (run === undefined) return;
+        run.failure = failure?.code ?? "failed";
         store.log({
           level: "error",
           source: "run",
@@ -186,6 +209,7 @@ export function runTracer(
             ...run.root.attributes,
             "eta.run.status": status,
             "eta.run.turns": turns,
+            ...(run.failure === undefined ? {} : { "error.type": run.failure }),
           },
         });
       });

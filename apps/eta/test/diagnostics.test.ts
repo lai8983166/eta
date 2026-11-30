@@ -17,11 +17,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EncryptedCredentialTable } from "../src/credentials/table";
 import { captureConsole } from "../src/diagnostics/console";
+import { crashReportOf } from "../src/diagnostics/crash-report";
+import { stallOf } from "../src/diagnostics/pulse";
 import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
 import { loadSecretKey } from "../src/secret";
-import { until } from "./support/client";
+import { connect, until } from "./support/client";
 import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
+import { remoteWorld } from "./support/remote";
 import { world } from "./support/world";
 
 const closers: (() => unknown)[] = [];
@@ -307,6 +310,27 @@ describe("the console", () => {
     expect(entry!.detail).toContain("Error: no route");
   });
 
+  it("keeps what caused an error, and what an aggregate is made of", () => {
+    const { target, store } = captured();
+    target.error(
+      new Error("outer", {
+        cause: new AggregateError([new Error("one"), new Error("two")], "both"),
+      }),
+    );
+    const { detail } = store.logs({}).entries[0]!;
+    expect(detail).toContain("Caused by: AggregateError: both");
+    expect(detail).toContain("Error: one");
+    expect(detail).toContain("Error: two");
+  });
+
+  it("keeps an error that is its own cause", () => {
+    const { target, store } = captured();
+    const error = new Error("round");
+    error.cause = error;
+    target.error(error);
+    expect(store.logs({}).entries[0]!.detail).toContain("Error: round");
+  });
+
   it("does not go round when the store itself says something", () => {
     const { target, store } = captured();
     store.onChange(() => target.warn("again"));
@@ -385,6 +409,42 @@ describe("over the wire", () => {
     expect(problems).toMatchObject([{ source: "llm", count: 1 }]);
   });
 
+  it("keeps that a client came and went, and what it was refused", async () => {
+    const { w, store } = await diagnosed();
+    await expect(w.client.call("diagnostics", "nothing")).rejects.toThrow();
+    const other = await connect(`ws://127.0.0.1:${w.host.port}/ws`);
+    await other.hello();
+    other.close();
+    await until(
+      () => store.logs({ search: "client disconnected" }).entries.length > 0,
+    );
+    expect(store.logs({ search: "client connected" }).entries[0]).toMatchObject(
+      { level: "debug", source: "client" },
+    );
+    const [closed] = store.logs({ search: "client disconnected" }).entries;
+    expect(closed).toMatchObject({ level: "info", source: "client" });
+    expect(closed!.attributes.code).toBeTypeOf("number");
+    expect(
+      store.logs({ search: "diagnostics.nothing failed" }).entries,
+    ).toMatchObject([{ level: "info", source: "call" }]);
+    expect(store.problems()).toEqual([]);
+  });
+
+  it("keeps that a machine came online and went", async () => {
+    const store = memoryStore();
+    const r = await remoteWorld({ diagnostics: store });
+    await r.daemon.stop();
+    await until(
+      () => store.logs({ search: "went offline" }).entries.length > 0,
+    );
+    expect(
+      store
+        .logs({ search: "line" })
+        .entries.filter(({ source }) => source === "machine")
+        .map(({ attributes }) => attributes.machine),
+    ).toEqual([r.daemon.machineId, r.daemon.machineId]);
+  });
+
   it("refuses a level there is not", async () => {
     const { w } = await diagnosed();
     await expect(
@@ -392,14 +452,28 @@ describe("over the wire", () => {
     ).rejects.toThrow("no such level");
   });
 
-  it("a report has the build and the latest warnings", async () => {
+  it("a report has the build, how the host came and went, failed runs and warnings", async () => {
     const { w, store } = await diagnosed();
     warn(store, "no such host");
+    store.log({ level: "info", source: "host", message: "stopped (SIGTERM)" });
+    store.span({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331",
+      parentId: null,
+      kind: "run",
+      name: "invoke_agent",
+      startedAt: 0,
+      endedAt: 1500,
+      ok: false,
+      attributes: { "eta.run.status": "failed" },
+    });
     const { text } = (await w.client.call("diagnostics", "report")) as {
       text: string;
     };
     expect(text).toContain("eta-host dev");
     expect(text).toContain("WARN [web] no such host");
+    expect(text).toContain("INFO [host] stopped (SIGTERM)");
+    expect(text).toContain("failed 1500 ms");
   });
 });
 
@@ -438,6 +512,8 @@ describe("a run", () => {
       new Set([trace.spans[0]!.spanId]),
     );
     expect(JSON.stringify(trace)).not.toContain("private");
+    const tool = trace.spans.find((span) => span.kind === "tool")!;
+    expect(tool.attributes["error.type"]).toBe("unknown_tool");
   });
 
   it("counts the wait for a model's answer as the model's", async () => {
@@ -621,7 +697,7 @@ describe("the export", () => {
     await w.host.product.exporter.flush();
     await until(() => statusOf(w.client)!.export.error === "HTTP 503");
     expect(w.host.product.exporter.status().pending).toBe(1);
-    expect(store.logs({}).entries).toHaveLength(1);
+    expect(store.logs({ level: "warn" }).entries).toHaveLength(1);
 
     answerWith(() => Response.json({}));
     await w.host.product.exporter.flush();
@@ -756,5 +832,32 @@ describe("the export", () => {
       pending: 0,
       error: "the collector left out 1: too old",
     });
+  });
+});
+
+describe("the pulse", () => {
+  it.each([
+    // late, processor time, what is said
+    [1500, 1400, undefined],
+    [3000, 2900, "blocked for 3.0 s"],
+    [8000, 100, undefined],
+    [3_600_000, 50, "did not run for 3600.0 s"],
+  ])("a tick %d ms late on %d ms of processor: %s", (late, cpu, said) => {
+    expect(stallOf(late, cpu)?.message ?? "").toContain(said ?? "");
+    expect(stallOf(late, cpu) === undefined).toBe(said === undefined);
+  });
+});
+
+describe("a crash report", () => {
+  it("is the newest about that process, since it was last alive", async () => {
+    const dir = await tempDir();
+    const aliveAt = Date.now();
+    await writeFile(join(dir, "other.ips"), '{}\n{"pid" : 1234, "x": 1}');
+    await writeFile(join(dir, "eta-host.ips"), '{}\n{"pid" : 123, "x": 1}');
+    const found = (pid: number, since = aliveAt) =>
+      crashReportOf(pid, since, { dir, platform: "darwin" });
+    expect(found(123)).toBe(join(dir, "eta-host.ips"));
+    expect(found(12)).toBeUndefined();
+    expect(found(123, aliveAt + 3_600_000)).toBeUndefined();
   });
 });

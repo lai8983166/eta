@@ -9,6 +9,7 @@ import type {
   DiagnosticsSettings,
   DiagnosticsStatus,
   ExportSettings,
+  LogEntry,
   LogQuery,
 } from "@eta/client-contracts";
 import type { Exporter } from "./exporter";
@@ -19,6 +20,10 @@ import { KEEP_DAYS } from "./store";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SEARCH = 200;
+/** How much of each a report holds. */
+const REPORT_LIFECYCLE = 30;
+const REPORT_RUNS = 50;
+const REPORT_WARNINGS = 50;
 
 export interface DiagnosticsPluginDeps {
   store: DiagnosticsStore;
@@ -58,19 +63,43 @@ function exportOf(args: Args): Partial<ExportSettings> {
   return change;
 }
 
-/** The host and its latest warnings and errors, as text to paste into a report. */
+const reportLines = (entry: LogEntry): string =>
+  [
+    `${new Date(entry.at).toISOString()} ${entry.level.toUpperCase()} [${entry.source}] ${entry.message}${
+      Object.keys(entry.attributes).length === 0
+        ? ""
+        : ` ${JSON.stringify(entry.attributes)}`
+    }`,
+    ...(entry.detail === null
+      ? []
+      : entry.detail.split("\n").map((line) => `    ${line}`)),
+  ].join("\n");
+
+/** The host, how it came and went, the runs that failed, and its warnings: text to paste. */
 function reportOf({ store, about }: DiagnosticsPluginDeps): string {
-  const entries = store.logs({ level: "warn", limit: 50 }).entries;
+  const failed = store
+    .runs({ limit: REPORT_RUNS })
+    .runs.filter((run) => run.status === "failed" || run.toolErrors > 0);
+  const host = store.lifecycle(REPORT_LIFECYCLE);
+  const listed = new Set(host.map((entry) => entry.id));
+  const section = (title: string, lines: string[]): string[] =>
+    lines.length === 0 ? [] : ["", `## ${title}`, ...lines];
   return [
     ...about(),
-    "",
-    ...entries.map((entry) =>
-      [
-        `${new Date(entry.at).toISOString()} ${entry.level.toUpperCase()} [${entry.source}] ${entry.message}`,
-        ...(entry.detail === null
-          ? []
-          : entry.detail.split("\n").map((line) => `    ${line}`)),
-      ].join("\n"),
+    ...section("Host", host.map(reportLines)),
+    ...section(
+      "Runs that failed or had tool errors",
+      failed.map(
+        (run) =>
+          `${new Date(run.startedAt).toISOString()} ${run.status} ${run.endedAt - run.startedAt} ms, ${run.modelCalls} model calls, ${run.toolErrors}/${run.toolCalls} tool errors, trace ${run.traceId}`,
+      ),
+    ),
+    ...section(
+      "Warnings and errors",
+      store
+        .logs({ level: "warn", limit: REPORT_WARNINGS })
+        .entries.filter((entry) => !listed.has(entry.id))
+        .map(reportLines),
     ),
   ].join("\n");
 }

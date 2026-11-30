@@ -39,6 +39,8 @@ import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
 import { loadMigrations } from "./db";
 import { captureConsole } from "./diagnostics/console";
+import { crashReportOf } from "./diagnostics/crash-report";
+import { startPulse } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
@@ -178,7 +180,10 @@ const beside = await findRunningHost({
   dataDir,
   installed: () => Promise.resolve(undefined),
 });
-if (beside === undefined) diagnostics.begin();
+if (beside === undefined) {
+  diagnostics.begin(crashReportOf);
+  startPulse(diagnostics);
+}
 
 const host = await startHost({
   dataDir,
@@ -248,6 +253,7 @@ diagnostics.log({
   level: "info",
   source: "host",
   message: `${VERSION_LINE} listening on ${host.hostname}:${String(host.port)}`,
+  attributes: { pid: process.pid },
 });
 
 console.log(
