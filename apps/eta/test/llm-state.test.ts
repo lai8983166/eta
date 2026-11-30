@@ -2,7 +2,7 @@
  * What the gateway makes of CPA's reports: an account's state from its status and cooldowns, a
  * model's from the account's and its own; the agents' keys; the Codex credential file.
  */
-import type { AuthFileEntry, CooldownView } from "@cpajs/cpa/client";
+import type { AuthFileEntry, CooldownView } from "@cpajs/cpa-lite/client";
 import { describe, expect, it } from "vitest";
 import { codexPlanName } from "../src/llm/codex";
 import {

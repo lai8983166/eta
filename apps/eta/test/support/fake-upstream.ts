@@ -7,7 +7,7 @@
  * server, so the whole path (CPA's routing, its Responses translation, the stream back out) is
  * the real one.
  */
-import type { CpaConfig } from "@cpajs/cpa/client";
+import type { CpaConfig } from "@cpajs/cpa-lite/client";
 
 export const MODEL = "gpt-test";
 

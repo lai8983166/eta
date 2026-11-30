@@ -5,7 +5,7 @@
  * The host's model layer calls CPA's `/v1` directly, with CPA's key; nothing outside this process
  * knows that key.
  */
-import type { CpaConfig } from "@cpajs/cpa/client";
+import type { CpaConfig } from "@cpajs/cpa-lite/client";
 import type { Connector, ConnectorContext } from "./connectors";
 import type { GatewayModels } from "./models";
 import { mkdirSync } from "node:fs";

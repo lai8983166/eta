@@ -1,11 +1,14 @@
 /**
- * CLIProxyAPI (CPA), run as a child process through `@cpajs/cpa`.
+ * CLIProxyAPI (CPA), run as a child process through `@cpajs/cpa-lite`: CPA's lite build, without
+ * its terminal UI, mDNS discovery, Codex live media relay, Postgres/S3/git token stores and the
+ * older tokenizers, none of which eta uses.
  *
  * CPA listens on a random loopback port. Its `/v1` takes one key, made up per start, which never
  * leaves this process (agents get keys of their own, checked in `runtime.ts`); its management
  * API takes a key cpajs makes up and keeps behind `server.client()`. The config is written on
  * every launch: the settings below, the API keys the previous run kept in it (`api-keys`,
- * changed at runtime through the management API), and the test overrides. CPA cannot outlive
+ * changed at runtime through the management API), the identity CPA gave itself in it
+ * (`server.server-id`), and the test overrides. CPA cannot outlive
  * the host (cpajs's launcher).
  *
  * When CPA exits on its own it is started again, on whatever port is free: `client` and
@@ -13,12 +16,12 @@
  * doubles (to 30 s) while CPA keeps dying within a minute of starting, and is short again once
  * it has stayed up.
  */
-import type { CpaClient, CpaConfig } from "@cpajs/cpa/client";
-import type { CpaServer } from "@cpajs/cpa/server";
+import type { CpaClient, CpaConfig } from "@cpajs/cpa-lite/client";
+import type { CpaServer } from "@cpajs/cpa-lite/server";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
-import { startServer } from "@cpajs/cpa/server";
+import { startServer } from "@cpajs/cpa-lite/server";
 import { ETA_USER_AGENT } from "@eta/server";
 import { embeddedFiles, unpack } from "../resources";
 
@@ -166,6 +169,11 @@ async function launch(
     ...(binaryPath === undefined ? {} : { binaryPath }),
     host: "127.0.0.1",
     config: ({ existing }) => ({
+      // CPA (v8.1 on) writes a UUID here on its first start and reads it on every other; left
+      // out, every start of the host would make it a new deployment.
+      ...(typeof existing?.server?.["server-id"] === "string"
+        ? { server: { "server-id": existing.server["server-id"] } }
+        : {}),
       access: { "api-keys": [accessKey] },
       management: {
         "disable-control-panel": true,

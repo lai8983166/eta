@@ -64,8 +64,8 @@
       "name": "@eta/app",
       "version": "0.1.0",
       "dependencies": {
-        "@cpajs/codex-auth": "0.1.0-rc.9",
-        "@cpajs/cpa": "0.1.0-rc.9",
+        "@cpajs/codex-auth": "0.1.0",
+        "@cpajs/cpa-lite": "0.1.0",
         "@earendil-works/pi-ai": "0.85.1",
         "@eta/client-contracts": "*",
         "@eta/client-wire-proto": "*",
@@ -449,55 +449,25 @@
 
     "@clack/prompts": ["@clack/prompts@1.8.1", "", { "dependencies": { "@clack/core": "1.5.1", "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^1.0.5" } }, "sha512-dlT1m5e/0yUL0kRNcQn7yGLVThkgbB0Ga/1AmfDDC/8ik6AIiSf2QLQO2zPYvefsHP0aFgxO93cVLCCfDp7kzQ=="],
 
-    "@cpajs/codex-auth": ["@cpajs/codex-auth@0.1.0-rc.9", "", { "peerDependencies": { "@cpajs/cpa": "^0.1.0-rc" }, "optionalPeers": ["@cpajs/cpa"] }, "sha512-UVMdstLgGRr2FL1GTjFsZQ+DuDnwGwNsktBEhrSU67N1c9Lo0GtAdQ+cwRvoaWtf6s15UEhpU+RpshGIOaLsIw=="],
+    "@cpajs/codex-auth": ["@cpajs/codex-auth@0.1.0", "", { "peerDependencies": { "@cpajs/cpa": "^0.1.0-rc" }, "optionalPeers": ["@cpajs/cpa"] }, "sha512-w+qAnZH4+Y89ATOx2/QhpDOUBkZ5jwrhdqYogSR57cwUumBLN4R/eWNl7nI4jcSxZy23BVLTT75XjjCjqE9Qjg=="],
 
-    "@cpajs/cpa": ["@cpajs/cpa@0.1.0-rc.9", "", { "dependencies": { "bcryptjs": "^3.0.3", "yaml": "^2.9.1" }, "optionalDependencies": { "@cpajs/darwin-arm64": "0.1.0-rc.9", "@cpajs/darwin-x64": "0.1.0-rc.9", "@cpajs/freebsd-arm64": "0.1.0-rc.9", "@cpajs/freebsd-ia32": "0.1.0-rc.9", "@cpajs/freebsd-x64": "0.1.0-rc.9", "@cpajs/linux-arm": "0.1.0-rc.9", "@cpajs/linux-arm64-gnu": "0.1.0-rc.9", "@cpajs/linux-arm64-musl": "0.1.0-rc.9", "@cpajs/linux-ia32": "0.1.0-rc.9", "@cpajs/linux-loong64": "0.1.0-rc.9", "@cpajs/linux-mips": "0.1.0-rc.9", "@cpajs/linux-mipsel": "0.1.0-rc.9", "@cpajs/linux-ppc64": "0.1.0-rc.9", "@cpajs/linux-riscv64": "0.1.0-rc.9", "@cpajs/linux-s390x": "0.1.0-rc.9", "@cpajs/linux-x64-gnu": "0.1.0-rc.9", "@cpajs/linux-x64-musl": "0.1.0-rc.9", "@cpajs/netbsd-x64": "0.1.0-rc.9", "@cpajs/openbsd-arm64": "0.1.0-rc.9", "@cpajs/openbsd-x64": "0.1.0-rc.9", "@cpajs/win32-arm64": "0.1.0-rc.9", "@cpajs/win32-ia32": "0.1.0-rc.9", "@cpajs/win32-x64": "0.1.0-rc.9" } }, "sha512-+6WCPOcB8tehlI8vOz13X6R0B3CnnMZOmDGCXAK07DT8cdjlAXndquFijnQLmfDJJQIrqe4/zvtbndtOw3Pesw=="],
+    "@cpajs/cpa-lite": ["@cpajs/cpa-lite@0.1.0", "", { "dependencies": { "bcryptjs": "^3.0.3", "yaml": "^2.9.1" }, "optionalDependencies": { "@cpajs/lite-darwin-arm64": "0.1.0", "@cpajs/lite-darwin-x64": "0.1.0", "@cpajs/lite-linux-arm64-gnu": "0.1.0", "@cpajs/lite-linux-arm64-musl": "0.1.0", "@cpajs/lite-linux-x64-gnu": "0.1.0", "@cpajs/lite-linux-x64-musl": "0.1.0", "@cpajs/lite-win32-arm64": "0.1.0", "@cpajs/lite-win32-x64": "0.1.0" } }, "sha512-qf5W2qIyvMH9aKHT+TO5WurJW2Qb2pqILl9w6XoDvaAinvYaDUpcMqO5rr2I6YE81h6vLELVIeiSOLu2LgsxRw=="],
 
-    "@cpajs/darwin-arm64": ["@cpajs/darwin-arm64@0.1.0-rc.9", "", { "os": "darwin", "cpu": "arm64" }, "sha512-pLN0TrjRh5gH9BvO/2d4sy+mKwJ7PPang2pXzcoy+z5uQdYX89CY7Bo92/I0oQF6IuTiFU7/G9JBZUzazfZxIA=="],
+    "@cpajs/lite-darwin-arm64": ["@cpajs/lite-darwin-arm64@0.1.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-QH3hSGrXqhMSNl5qz+R0ISr18bhgVL0+7LY4Qc6m1ITZaJ4DI+3MoKxSNohVMu8dXPBjEEfwLB3lXN5gft7TKQ=="],
 
-    "@cpajs/darwin-x64": ["@cpajs/darwin-x64@0.1.0-rc.9", "", { "os": "darwin", "cpu": "x64" }, "sha512-HGS0YHLQ2EoDySlmDb7NU4VzYOoswShZY53YcETgRtbbELcTYm5mBjKsuiRv8aAcSboFZfehYdqFtAHLmJoBBg=="],
+    "@cpajs/lite-darwin-x64": ["@cpajs/lite-darwin-x64@0.1.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-sH2tyGcPD9iNcEHEEkH5sJegpt1PUCKJvOOw3PCW2h5OxWEyMn9HzDkcKnFh5Kz9IVZinJlxTLb1Y2X3pkV/jw=="],
 
-    "@cpajs/freebsd-arm64": ["@cpajs/freebsd-arm64@0.1.0-rc.9", "", { "os": "freebsd", "cpu": "arm64" }, "sha512-UcoYUVD8ZKmR/nHr6yTVkStBjfCWjvVpuVxlFQb6MG2r916+hHn7fcQhsA1hwbdfZgsVr8Gx0R8KmXysXHeRKQ=="],
+    "@cpajs/lite-linux-arm64-gnu": ["@cpajs/lite-linux-arm64-gnu@0.1.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-dPNtT5QK5DRa28hprmSh/lwLrzNsdqEZxnXhKQbIhnRdzmPNQTea4I7qCqQJ7tSLgenu269rpbjGiGbbJ2oPRQ=="],
 
-    "@cpajs/freebsd-ia32": ["@cpajs/freebsd-ia32@0.1.0-rc.9", "", { "os": "freebsd", "cpu": "ia32" }, "sha512-wRdOcnSy0ZENCf8BvF+2y0eYbvsDSnkcsK6u7gXaoYPFGhma/455/7vV3mi0y0NL9WfeNRw9kgj/4Y1W3OMTzA=="],
+    "@cpajs/lite-linux-arm64-musl": ["@cpajs/lite-linux-arm64-musl@0.1.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-TlCLpGGsbTReBx12a7h/Sr1DsGR3nBJqDnLEDBfy0exhen43dlBwg/TYt5Vp7ZCRGR86yh6DZy5xYWvl38kihw=="],
 
-    "@cpajs/freebsd-x64": ["@cpajs/freebsd-x64@0.1.0-rc.9", "", { "os": "freebsd", "cpu": "x64" }, "sha512-uk6Pg1WsY5rg+1Rhhhq9v5hotkk4PQUhElN3F74n67Ue4LELY762GlQzEukjLDFvArd1w5nIp5wO528/gQtuJA=="],
+    "@cpajs/lite-linux-x64-gnu": ["@cpajs/lite-linux-x64-gnu@0.1.0", "", { "os": "linux", "cpu": "x64" }, "sha512-sj9SfKAgwNNaf0uGY5xtvfqg8+/+DJe0ZEW8UOlzXmwvIlltfiWo4CgX0MubS7FulMiqE6JV/xnmPUj6X0rpVQ=="],
 
-    "@cpajs/linux-arm": ["@cpajs/linux-arm@0.1.0-rc.9", "", { "os": "linux", "cpu": "arm" }, "sha512-v3hGW+pb6p4GX/h5CH1By61vF4GvpPgoAzcije5qMO5aXfcifqioCQalfnLs14EF1CHNXsySTB6agBD5HJY+QQ=="],
+    "@cpajs/lite-linux-x64-musl": ["@cpajs/lite-linux-x64-musl@0.1.0", "", { "os": "linux", "cpu": "x64" }, "sha512-TbWjvbxUsXoEtaygUqLse/yS7bbqmtirhfOUGb77o+QGZObifRvuUm0SKnMhqzl/chYRD0hDO/u34Xy3ggKuJw=="],
 
-    "@cpajs/linux-arm64-gnu": ["@cpajs/linux-arm64-gnu@0.1.0-rc.9", "", { "os": "linux", "cpu": "arm64" }, "sha512-ybJJdthqpNs0/Gw/DPVq79+nDc+j3q5b2agD9bkPff9OdwOCC3LuP9HDfewmHOurrCY1dhKpzGk7+8ND18TJ/g=="],
+    "@cpajs/lite-win32-arm64": ["@cpajs/lite-win32-arm64@0.1.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-uYccwf0+4+51jeGktUlB9iIyIAK54tiVltZCDIklOQsInFtJ+7aUCr6yg/zZ+rGZG1Z8d6ni/kfQn72cmi8iFg=="],
 
-    "@cpajs/linux-arm64-musl": ["@cpajs/linux-arm64-musl@0.1.0-rc.9", "", { "os": "linux", "cpu": "arm64" }, "sha512-/F0jST53a84ZDfeV3kcPG4kIglIUoQe8uF0zhm2NQsSpg6tGC4QvVDQ3FJ0HiEFDM1rHNe13xc3OinPR2AY2Bw=="],
-
-    "@cpajs/linux-ia32": ["@cpajs/linux-ia32@0.1.0-rc.9", "", { "os": "linux", "cpu": "ia32" }, "sha512-+oHZB6RpHgG6sCtvsTv83dQ+yBfKRY7tk/0KCHA4NOKmg0nuZ59CFfa7nmmO7VYskibYfWqzGcK+PfzUzPhrQw=="],
-
-    "@cpajs/linux-loong64": ["@cpajs/linux-loong64@0.1.0-rc.9", "", { "os": "linux", "cpu": "none" }, "sha512-JErhPZg1rMjzEkDZ19E6A3IxSJUhaGDCiiMcg+GaLglZUQ2ufjaAmDjSCqY07SUl4m/9o2gweL3Bko6rn2R82g=="],
-
-    "@cpajs/linux-mips": ["@cpajs/linux-mips@0.1.0-rc.9", "", { "os": "linux", "cpu": "mips" }, "sha512-3Ldfs4ekTi/PkcYzzqS0vGfVwFl1t1QBFxGPqsD1/yJOh5k+RJOoyY7akC6qiQa3EfBb7hGrIOuXBfXd0Z5D/g=="],
-
-    "@cpajs/linux-mipsel": ["@cpajs/linux-mipsel@0.1.0-rc.9", "", { "os": "linux", "cpu": "mipsel" }, "sha512-3hu3UrycgQdXhtzZ4Px4UTcyq0Njv9j+u0Gi9SYQMFqSnBOydrzhgFxB4n45x0BQDCKSxq8j3G7xXOOwB23qBg=="],
-
-    "@cpajs/linux-ppc64": ["@cpajs/linux-ppc64@0.1.0-rc.9", "", { "os": "linux", "cpu": "ppc64" }, "sha512-J5CYH765TqLpYQtrgF6d3gOskZ5d3mIhTO8ywMrvoLjDhIB4056r1narIu0S8Pqf4KBqe21f9YXjnso4nU94oA=="],
-
-    "@cpajs/linux-riscv64": ["@cpajs/linux-riscv64@0.1.0-rc.9", "", { "os": "linux", "cpu": "none" }, "sha512-rxL3tcWdg0pVwqa72Dvd3416CRiAtg2Hq6xgLK7HP355U45lwBXnI2GAsMdB/gWMSzhOWi8eFYAiA9MVmZ2NOw=="],
-
-    "@cpajs/linux-s390x": ["@cpajs/linux-s390x@0.1.0-rc.9", "", { "os": "linux", "cpu": "s390x" }, "sha512-JjXoz2L8zypHUzY7LhLmsp2reJ6L6oezyQvWtCifsuM46Aksh6ds0OTB4GH7/fe0CNpM1zStFWHBLtaPW25F7w=="],
-
-    "@cpajs/linux-x64-gnu": ["@cpajs/linux-x64-gnu@0.1.0-rc.9", "", { "os": "linux", "cpu": "x64" }, "sha512-8TpGih9J6as+1KPtYoJJ7ARTgiBHFMGpCiGCISW5PyMjzeDXraJGJZ/rLkQn2QG+kgfFdrqVNUYmuSlTRdN6Ag=="],
-
-    "@cpajs/linux-x64-musl": ["@cpajs/linux-x64-musl@0.1.0-rc.9", "", { "os": "linux", "cpu": "x64" }, "sha512-BCFsHtQztmgLiA8EPdFyaSySlEvNlGbR3xXoCTkogkS8UGCRyxcuspAR2W3dULlgkH66FmXFDeD1HcLLtj1DSQ=="],
-
-    "@cpajs/netbsd-x64": ["@cpajs/netbsd-x64@0.1.0-rc.9", "", { "os": "none", "cpu": "x64" }, "sha512-KjI0yTQ6wgqzftF2dPKn4R36LXslEQ3bkcSEl4V1gzpwmpB5OA8oEQpR+Z54JyFdjeShDSlKrsKl1bZPlg+32g=="],
-
-    "@cpajs/openbsd-arm64": ["@cpajs/openbsd-arm64@0.1.0-rc.9", "", { "os": "openbsd", "cpu": "arm64" }, "sha512-HanDv0cBG6TNagsQLxfCeYJKIlGmQUW0TKNVGwwmZHWpEuaAvtifOmrOZMRxmUMPKaZmwVtuxxuMJuD9pje6oA=="],
-
-    "@cpajs/openbsd-x64": ["@cpajs/openbsd-x64@0.1.0-rc.9", "", { "os": "openbsd", "cpu": "x64" }, "sha512-8SR1PUoEqgP9H36abfLHT5Uh0gjHb4y07MdvC3lgMaT1Y4T3Djj84/0gfgSI4DVyGdPns35Zbn1OzGlmr1I7EA=="],
-
-    "@cpajs/win32-arm64": ["@cpajs/win32-arm64@0.1.0-rc.9", "", { "os": "win32", "cpu": "arm64" }, "sha512-6X/YHXvgwDb4HQr76rD1IfZSmqLZJOkMSjc89rf5connYxV6I8szBGW5fikwwIZXYmkBQy0viZdEthGiUSRcvA=="],
-
-    "@cpajs/win32-ia32": ["@cpajs/win32-ia32@0.1.0-rc.9", "", { "os": "win32", "cpu": "ia32" }, "sha512-Pbep6/Q/2fcUTpVpKTBykHgiM3SuuFAKlLatlWwgw8e5Gz6pGqzpUELS5ab9520Qkr6L0SF0rJamhKNflVqwmw=="],
-
-    "@cpajs/win32-x64": ["@cpajs/win32-x64@0.1.0-rc.9", "", { "os": "win32", "cpu": "x64" }, "sha512-A2jr3FbyEObvZ6tbmlab3zMLQJ/uk/GgD22sGgFQMbTnN1C41vc2iODsjqvN3ZDh3dKdHbOyZJILETVVGB81DQ=="],
+    "@cpajs/lite-win32-x64": ["@cpajs/lite-win32-x64@0.1.0", "", { "os": "win32", "cpu": "x64" }, "sha512-tUi/Q4/Sy1k2GJ3jM/1aHg+jF0uX/8gx7AC5yPAJOdg5yI8nEXlLToX81+rYR4RZSzRHaGp4Oa/gImv83Ef7Xw=="],
 
     "@dprint/android-arm64": ["@dprint/android-arm64@0.60.1", "", { "os": "android", "cpu": "arm64" }, "sha512-bL1jOHienJnG6CRfScBRhDdJ/SA+v4ZTEqWwZhTC6dgikg9BgjdcrWYvgUmPqK0j+cMJ+6x3+eaGL8ieTw/y5Q=="],
 

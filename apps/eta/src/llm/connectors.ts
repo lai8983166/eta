@@ -4,7 +4,7 @@
  * credential file, or a key in its config), and listing, disabling and removing it is the
  * gateway's (`gateway.ts`), the same for every connector.
  */
-import type { CpaClient, CpaConfig } from "@cpajs/cpa/client";
+import type { CpaClient, CpaConfig } from "@cpajs/cpa-lite/client";
 import type {
   LlmConnector,
   LlmLogin,
@@ -12,7 +12,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Connection } from "./state";
 import { randomBytes } from "node:crypto";
-import { CpaHttpError } from "@cpajs/cpa/client";
+import { CpaHttpError } from "@cpajs/cpa-lite/client";
 import { isMonthDuration } from "@eta/client-contracts";
 import { LlmError, notFound } from "./problems";
 

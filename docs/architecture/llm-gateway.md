@@ -6,8 +6,8 @@ The LLM gateway lets the main node generate directly with model **subscriptions*
 
 ```text
 Bun process (host)  apps/eta/src/llm/                         child process
-  runtime.ts   startup, wire up the model layer ─────────────── HTTP 127.0.0.1:N /v1 ─────────▶  CLIProxyAPI v8.0.43
-  cpa.ts       starts and supervises CPA via @cpajs/cpa ─── HTTP 127.0.0.1:N /v8/management ▶  (@cpajs/<platform> binaries)
+  runtime.ts   startup, wire up the model layer ─────────────── HTTP 127.0.0.1:N /v1 ─────────▶  CLIProxyAPI v8.1.8 (lite)
+  cpa.ts       starts and supervises CPA via @cpajs/cpa-lite ─ HTTP 127.0.0.1:N /v8/management ▶  (@cpajs/lite-<platform> binaries)
   gateway.ts   accounts, directory, quota, login
   state.ts     derives state from CPA's cooldown view
   codex.ts xai.ts gemini.ts   connectors
@@ -15,7 +15,7 @@ Bun process (host)  apps/eta/src/llm/                         child process
   plugin.ts    llm target（accounts models quota）
 ```
 
-- **Child process**: CPA is an official binary, installed per platform by [`@cpajs/cpa`](https://github.com/akarachen/cpajs) (`0.1.0-rc.7`, bundling CLIProxyAPI **v8.0.43**) via `optionalDependencies`; `bun install` is enough, and Go is not needed. `startServer` writes config, picks a free port, and waits for `/healthz`; CPA is started via cpajs's launcher, with `PR_SET_PDEATHSIG` on Linux and supervision by the launcher on other POSIX systems, and **CPA also exits when the host is SIGKILLed or crashes**.
+- **Child process**: CPA is an official binary, installed per platform by [`@cpajs/cpa-lite`](https://github.com/akarachen/cpajs) (`0.1.0`, bundling CLIProxyAPI **v8.1.8**) via `optionalDependencies`. It is CPA's lite build: no terminal UI, mDNS discovery, Codex live WebRTC media relay or Postgres/S3/git token stores, and token counting with `o200k_base` only (models that used `cl100k`/`p50k`/`r50k`, such as `gpt-4` and `gpt-3.5*`, are counted with it too). eta uses none of what it leaves out. Lite packages exist for linux x64/arm64 (glibc and musl), darwin x64/arm64 and win32 x64/arm64: a host run from source anywhere else has no gateway (`@cpajs/cpa` has the full build for more platforms); `bun install` is enough, and Go is not needed. `startServer` writes config, picks a free port, and waits for `/healthz`; CPA is started via cpajs's launcher, with `PR_SET_PDEATHSIG` on Linux and supervision by the launcher on other POSIX systems, and **CPA also exits when the host is SIGKILLed or crashes**.
 - **Self-healing**: when CPA exits on its own (crash, killed), `cpa.ts` waits a bit, then starts another one with `startServer` (cpajs only starts and stops; it does not restart automatically). The new process gets any free port: `cpa.client` and `cpa.baseUrl` are switched to those of the new process, and after `runtime.ts` receives `onRestarted`, it re-registers the `llm` provider at the new address (it does not try to grab the original port: re-registering regardless of whether the port changed is simpler than “try the original port first”). The wait starts at 0.25 s; if the process dies again within a minute, it doubles (up to 30 s); if it stays alive for over a minute, it returns to the minimum. There is no cap on attempts, and it never gives up. On exit, CPA's last 20 lines of output are written into the warning. First startup failure is not retried: the host starts as usual, with no gateway, and shows a one-line notice.
 - **Fails to start**: if CPA fails to start, the host starts as usual and shows a one-line notice; there is no `llm` plugin, the web UI has no “Subscriptions and keys” section, and everything else is unchanged. With `--no-llm`, it is not started.
 
@@ -72,12 +72,12 @@ action: `refresh` (check all accounts and read quota), `loginStart`, `loginPoll`
 
 ## State directory
 
-`<data directory>/llm/`: `auths/` (CPA's credential files, same format as with the Go gateway, reused as is), `models.json` (models seen, format reused), `config.yaml` (rewritten on every start, whose `api-keys` is the single source of truth for API keys, don't edit by hand).
+`<data directory>/llm/`: `auths/` (CPA's credential files, same format as with the Go gateway, reused as is), `models.json` (models seen, format reused), `config.yaml` (rewritten on every start, whose `api-keys` is the single source of truth for API keys, don't edit by hand; `server.server-id`, the identity CPA gives itself on its first start, is carried over).
 
 ## Build and test
 
-No build needed: `bun install` installs `@cpajs/cpa` and the CPA binary for the current platform. Upgrading CPA means upgrading the `@cpajs/cpa` version in `apps/eta/package.json` (it pins one CPA version), then running the tests below.
+No build needed: `bun install` installs `@cpajs/cpa-lite` and the CPA binary for the current platform. Upgrading CPA means upgrading the `@cpajs/cpa-lite` version in `apps/eta/package.json` (it pins one CPA version), then running the tests below.
 
 - **State derivation** (`apps/eta/test/llm-state.test.ts`, pure functions): mapping the cooldown view to account state and model state, Codex credential file format and plan names.
-- **Gateway against real CPA** (`apps/eta/test/llm-gateway.test.ts`, fake Google and OpenAI logins): Google AI Studio key validation (empty, invalid, duplicate), account and models appearing after writing the config, checks, disable and enable, still there after a restart, models kept as unavailable after removal; the Go gateway's `providers.json` migrating into the config; Codex device-code login becoming a CPA credential file, models coming online, disable and removal; CPA restarting after SIGKILL with a notification, and the `/v1` key and management client working on the new process.
+- **Gateway against real CPA** (`apps/eta/test/llm-gateway.test.ts`, fake Google and OpenAI logins): Google AI Studio key validation (empty, invalid, duplicate), account and models appearing after writing the config, checks, disable and enable, still there after a restart, models kept as unavailable after removal; CPA's `server-id` the same after a restart; the Go gateway's `providers.json` migrating into the config; Codex device-code login becoming a CPA credential file, models coming online, disable and removal; CPA restarting after SIGKILL with a notification, and the `/v1` key and management client working on the new process.
 - **Host tests** (`apps/eta/test/llm.test.ts`, real CPA, fake upstream): the `llm` target and models coming online, streaming generation via `host.server.models` and getting tokens, usage recorded with provider `llm`, stopping midway cancels the upstream, an upstream 500/429 fails only that generation.
