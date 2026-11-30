@@ -272,6 +272,36 @@ export class AttachmentStore {
     return viewOf(record);
   }
 
+  /** A file the host made (a picture a channel fetched), kept as an upload of this owner would be: in chunks, through `receive`. */
+  async save(
+    owner: AttachmentOwner,
+    input: { name: string; contentType: string; bytes: Uint8Array },
+  ): Promise<AttachmentView> {
+    const uploadId = crypto.randomUUID();
+    const count = Math.max(
+      1,
+      Math.ceil(input.bytes.byteLength / ATTACH_CHUNK_BYTES),
+    );
+    let saved: AttachmentView | null = null;
+    for (let index = 0; index < count; index++) {
+      saved = await this.receive({
+        owner,
+        uploadId,
+        name: input.name,
+        contentType: input.contentType,
+        index,
+        last: index === count - 1,
+        data: Buffer.from(
+          input.bytes.subarray(
+            index * ATTACH_CHUNK_BYTES,
+            (index + 1) * ATTACH_CHUNK_BYTES,
+          ),
+        ).toString("base64"),
+      });
+    }
+    return saved!;
+  }
+
   /** A deleted task's files: its rows went with it, and the files go now. */
   async dropTask(taskId: string): Promise<void> {
     await rm(join(this.#root, ownerKey({ taskId })), {

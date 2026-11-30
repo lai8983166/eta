@@ -71,8 +71,12 @@ lives in that one directory.
 ## More machines: the daemon
 
 The daemon is a single file (`eta-daemon`) that runs sessions on another machine; it holds no web, no
-database and no model configuration — model calls and product tools all go back to the main node. The
-host carries the daemon for every platform, and Settings → Machines hands out the command to install it.
+database and no model configuration — model calls and product tools all go back to the main node.
+Settings → Machines hands out the command to install it. A released host does not carry the daemon:
+the new machine downloads `eta-daemon-<platform>.gz` from the same release the host came from (the
+repository under Settings → Update source) and checks its hash, so that machine needs to reach the
+release itself, and the repository has to be readable without a login. A host installed from a
+checkout (`bun run host:install`) serves the daemons it was built with.
 
 1. In the main node: Settings → Machines, add a machine, and get a command (the install code is valid
    for 24 hours and works once).

@@ -1,5 +1,5 @@
-# A `v*` tag becomes a GitHub Release of the host: for each platform the host as one file, with
-# eta-host.json and SHA256SUMS. The desktop app is released apart, from `desktop-v*` tags
+# A `v*` tag becomes a GitHub Release of the host: for each platform the host as one file, the
+# daemon for each platform it runs on (eta-daemon-<platform>.gz), with eta-host.json and SHA256SUMS. The desktop app is released apart, from `desktop-v*` tags
 # (release-desktop.yml). How to cut either is in docs/release.md.
 name: Release
 
@@ -70,8 +70,51 @@ jobs:
               --prerelease="$([[ $TAG == *-* ]] && echo true || echo false)"
           fi
 
-  build:
+  # The daemon for every platform, once: a host does not carry them, it sends a machine to the
+  # release for its own (apps/eta/src/machines/builds.ts). Every host of the release is built with
+  # this job's manifest, so the hashes they hand out are of the files published here.
+  daemons:
     needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      ETA_DAEMON_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run --cwd apps/daemon build:release
+
+      - name: Each file unpacks to the build the manifest describes
+        working-directory: apps/daemon/out/dist
+        run: |
+          jq -r '.builds[] | "\(.asset.sha256)  \(.asset.file)"' manifest.json | sha256sum -c -
+          for file in $(jq -r '.builds[].file' manifest.json); do
+            gzip -dc "$file.gz" | cmp - "$file"
+          done
+          [[ $(./eta-daemon-linux-x64 version) == "$ETA_DAEMON_VERSION" ]]
+
+      - name: Upload them to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" apps/daemon/out/dist/eta-daemon-*.gz --clobber
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: daemon-manifest
+          path: apps/daemon/out/dist/manifest.json
+          retention-days: 7
+
+  build:
+    needs: [prepare, daemons]
     strategy:
       # The others finish, so a rerun is only of the one that failed.
       fail-fast: false
@@ -130,7 +173,13 @@ jobs:
               ;;
           esac
       - run: bun run --cwd apps/client package:web
+      - uses: actions/download-artifact@v8
+        with:
+          name: daemon-manifest
+          path: ${{ runner.temp }}/daemons
       - run: bun apps/eta/scripts/build-host.ts
+        env:
+          ETA_DAEMON_DIST: ${{ runner.temp }}/daemons
 
       - name: Run the file on its own
         run: |
@@ -149,6 +198,10 @@ jobs:
             echo "::error::The build does not follow $GH_REPO."
             exit 1
           fi
+
+          # A web page read through the extraction worker the file carries: run from source it
+          # always works, and 0.5.0 shipped without it.
+          bun run --cwd "$GITHUB_WORKSPACE/apps/eta" check:web-fetch "$RUNNER_TEMP/try/$ASSET"
 
           # USERPROFILE is what a home directory is on Windows.
           HOME="$PWD/home" USERPROFILE="$PWD/home" "./$ASSET" --port 18787 &
@@ -224,12 +277,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      # From the draft, so the sums are of what people will download.
+      - uses: actions/download-artifact@v8
+        with:
+          name: daemon-manifest
+          path: manifest
+
+      # From the draft, so the sums are of what people will download. The daemons there have to be
+      # the ones the hosts were built to name: a host hands a machine the hash from this manifest.
       - name: Add SHA256SUMS
         run: |
-          gh release download "$TAG" --pattern 'eta-host*' --dir assets
+          gh release download "$TAG" --pattern 'eta-host*' --pattern 'eta-daemon*' --dir assets
           cd assets
-          sha256sum eta-host* | tee SHA256SUMS
+          jq -r '.builds[] | "\(.asset.sha256)  \(.asset.file)"' ../manifest/manifest.json | sha256sum -c -
+          sha256sum eta-host* eta-daemon* | tee SHA256SUMS
           gh release upload "$TAG" SHA256SUMS --clobber
 
       - run: gh release edit "$TAG" --draft=false

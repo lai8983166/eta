@@ -7,6 +7,7 @@ import type { Linker, Realm } from "./realm";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import * as vm from "node:vm";
 import { authorize } from "./authorize";
@@ -414,7 +415,7 @@ export function mountModules(
     }
 
     const file = specifier.startsWith("file://")
-      ? specifier.slice("file://".length)
+      ? fileURLToPath(specifier)
       : await resolveSpecifier(
           specifier,
           from,

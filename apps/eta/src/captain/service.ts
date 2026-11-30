@@ -16,6 +16,8 @@ import type {
 import type { SessionMeta } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { AgentRecord, AgentStore } from "../agents/store";
+import type { ChannelService } from "../channels/service";
+import type { StoredTarget } from "../channels/store";
 import type { AttachmentStore } from "../conversations/attachments";
 import type { Engine } from "../conversations/engine";
 import type { ConversationPolicies } from "../conversations/policy";
@@ -117,7 +119,49 @@ export interface CaptainServiceDeps {
   ) => Promise<{ path: string; exists: boolean; directory: boolean }>;
   /** The routines Captain runs, proposes and changes. */
   routines?: RoutineService | undefined;
+  /** The chat channels, for a message Captain sends to one account; they are made after Captain. */
+  channels?: (() => CaptainChannels | undefined) | undefined;
 }
+
+/**
+ * What `asked` names among `items`: the ones whose id it is, exactly; when there are none, the ones
+ * whose name it is, ignoring case and outer space (`names` is asked for only then, since a name may
+ * cost a request). The caller says what to do with none or several.
+ */
+async function namedBy<T>(
+  asked: string,
+  items: readonly T[],
+  idOf: (item: T) => string,
+  names: () => Promise<readonly { item: T; name: string | undefined }[]>,
+): Promise<T[]> {
+  const id = asked.trim();
+  const byId = items.filter((item) => idOf(item) === id);
+  if (byId.length > 0) return byId;
+  const wanted = id.toLowerCase();
+  return (await names())
+    .filter(({ name }) => name?.trim().toLowerCase() === wanted)
+    .map(({ item }) => item);
+}
+
+/** The account a message goes to as well, and the channel that reaches it. */
+interface PushRoute {
+  channels: CaptainChannels;
+  target: StoredTarget;
+  to: { channelId: string; senderId: string };
+}
+
+/** What Captain needs of the chat channels: where one writes, and sending to one of its accounts. */
+type CaptainChannels = Pick<
+  ChannelService,
+  | "named"
+  | "unreachable"
+  | "push"
+  | "accounts"
+  | "nameOf"
+  | "listed"
+  | "candidates"
+  | "mirrorText"
+>;
 
 export interface CaptainOperationRequest {
   kind: string;
@@ -477,11 +521,43 @@ export class CaptainService {
    * work: no agent is named, the steward is not defaulted to, no reply is queued, and no assignment
    * is recorded. Only a group: Captain's own conversation is the user's with Captain. Captain joins
    * a group it is not in, as `assign` does, so the members see who spoke.
+   *
+   * With `channelId` or `senderId` the words also go to one account's direct chat. `channelId` is a
+   * channel's id or its name, and `senderId` an account's id or its name (case and outer space
+   * ignored for names); both take an id before a name, and no match or several is an error that
+   * lists the channels or accounts to choose from. `senderId` is found among the connected channels
+   * that write here, or only in `channelId`'s. `channelId` alone takes the channel's only listed
+   * account (with several, the error lists them). With neither, nothing is sent. A channel given by
+   * `channelId` has to write into this conversation. A channel bound to a group needs that
+   * group as `conversationId`: the message is posted there, then sent. A channel bound to Captain's
+   * own conversation takes no `conversationId`: the message is only sent, and written nowhere
+   * (`messageId` is null). It fails, before anything is written, when the channel is off, not
+   * connected, or the account is not on its list; a send the platform refuses after the post is an
+   * error that says so.
    */
-  async post(input: { conversationId: string; text: string }): Promise<{
-    messageId: string;
-  }> {
+  async post(input: {
+    conversationId?: string | undefined;
+    text: string;
+    channelId?: string | undefined;
+    senderId?: string | undefined;
+  }): Promise<{ messageId: string | null; via?: string }> {
     const captain = (await this.ensure()).identity;
+    const push = await this.#pushTo(input);
+    if (push?.target.kind === "captain") {
+      const words = input.text.trim();
+      if (words === "") throw new Error("a message needs text");
+      const via = await this.#push(push, captain.agentId, words, null);
+      await this.#deps.audit.record({
+        action: "captain.push",
+        actorAgentId: captain.agentId,
+        data: { channelId: push.to.channelId },
+      });
+      return { messageId: null, via };
+    }
+    if (input.conversationId === undefined)
+      throw new Error(
+        "conversationId is required unless channelId or senderId names an account of a channel bound to Captain",
+      );
     const conversation = this.#deps.conversations.get(input.conversationId);
     if (conversation === undefined) throw new Error("no such conversation");
     if (conversation.kind !== "group")
@@ -510,10 +586,226 @@ export class CaptainService {
     await this.#deps.audit.record({
       action: "captain.post",
       actorAgentId: captain.agentId,
-      data: { conversationId: conversation.id, messageId: id },
+      data: {
+        conversationId: conversation.id,
+        messageId: id,
+        ...(push === undefined ? {} : { channelId: push.to.channelId }),
+      },
     });
     this.#deps.changed([conversation.id]);
-    return { messageId: id };
+    // The account asked for gets it first; the channels that mirror the group send it to the rest,
+    // and it is mirrored even when the account asked for could not be reached.
+    let via: string | undefined;
+    let refused: unknown;
+    if (push !== undefined) {
+      try {
+        via = await this.#push(push, captain.agentId, text, id, `${id}:text`);
+      } catch (error) {
+        refused = error;
+      }
+    }
+    await this.#deps
+      .channels?.()
+      ?.mirrorText(
+        { kind: "group", id: conversation.id },
+        `${id}:text`,
+        text,
+        this.#deps.agents.get(captain.agentId)?.name.trim() || undefined,
+      );
+    if (refused !== undefined) throw refused;
+    return via === undefined ? { messageId: id } : { messageId: id, via };
+  }
+
+  /**
+   * Where a message with `channelId` or `senderId` goes, checked before anything is written; or
+   * undefined when it names neither. A channel's own record says which conversation it writes into,
+   * so the caller does not say it twice; with `senderId` alone the conversation asked for is the
+   * target (Captain's own when there is none).
+   */
+  async #pushTo(input: {
+    conversationId?: string | undefined;
+    channelId?: string | undefined;
+    senderId?: string | undefined;
+  }): Promise<PushRoute | undefined> {
+    const { senderId } = input;
+    if (input.channelId === undefined && senderId === undefined)
+      return undefined;
+    const channels = this.#deps.channels?.();
+    if (channels === undefined)
+      throw new Error("chat channels are not available");
+    const channel =
+      input.channelId === undefined
+        ? undefined
+        : await this.#channelFor(
+            channels,
+            input.channelId,
+            input.conversationId,
+          );
+    const target: StoredTarget =
+      channel !== undefined
+        ? channel.target
+        : input.conversationId === undefined
+          ? { kind: "captain" }
+          : { kind: "group", id: input.conversationId };
+    const to =
+      senderId !== undefined
+        ? await this.#find(channels, target, senderId, channel?.id)
+        : await this.#onlyAccount(channels, target, channel!.id);
+    const reason = channels.unreachable(target, to);
+    if (reason !== undefined)
+      throw new Error(`not sent to the chat app: ${reason}`);
+    return { channels, target, to };
+  }
+
+  /**
+   * The channel `asked` names, an id first and else a name (see `namedBy`), which has to write into
+   * the conversation the call is for: the group `conversationId`, or Captain's own when there is none.
+   * No channel by that name, or several in this conversation, is an error that lists the channels
+   * bound to it; a channel that writes elsewhere is told as that, and no other conversation's
+   * channels are listed. Two channels of the same name in different conversations are not several.
+   */
+  async #channelFor(
+    channels: CaptainChannels,
+    asked: string,
+    conversationId: string | undefined,
+  ): Promise<{ id: string; target: StoredTarget }> {
+    const here = (channel: { target: StoredTarget }) =>
+      conversationId === undefined
+        ? channel.target.kind === "captain"
+        : channel.target.kind === "group" &&
+          channel.target.id === conversationId;
+    const all = channels.named();
+    const found = await namedBy(
+      asked,
+      all,
+      (channel) => channel.id,
+      async () => all.map((channel) => ({ item: channel, name: channel.name })),
+    );
+    const bound = all.filter(here);
+    const chosen = found.length > 1 ? found.filter(here) : found;
+    if (chosen.length === 1) {
+      const channel = chosen[0]!;
+      if (here(channel)) return channel;
+      const target = channel.target;
+      throw new Error(
+        target.kind === "captain"
+          ? "that channel is not bound to this conversation: it writes into Captain's own conversation, so leave conversationId out"
+          : conversationId === undefined
+            ? `that channel is not bound to this conversation: it writes into the group ${target.id}: give it as conversationId`
+            : `that channel is not bound to this conversation: it writes into the group ${target.id}, not ${conversationId}`,
+      );
+    }
+    const where =
+      conversationId === undefined
+        ? "Captain's own conversation"
+        : "this group";
+    if (chosen.length === 0 && found.length > 0)
+      throw new Error("that channel is not bound to this conversation");
+    const list = (items: typeof all) =>
+      items
+        .map(
+          (channel) =>
+            `${channel.name} (channelId ${channel.id}, ${channel.platform}, ${channel.unavailable ?? "connected"}, ${channel.accounts} account${channel.accounts === 1 ? "" : "s"})`,
+        )
+        .join("; ");
+    if (chosen.length > 1)
+      throw new Error(
+        `${chosen.length} channels go by "${asked.trim()}" here. The channels are: ${list(chosen)}. Call again with channelId set to one id.`,
+      );
+    throw new Error(
+      bound.length === 0
+        ? `no such channel "${asked.trim()}": no channel is bound to ${where}`
+        : `no such channel "${asked.trim()}" among the channels bound to ${where}. The channels are: ${list(bound)}. Call again with channelId set to one id.`,
+    );
+  }
+
+  /** The only account the channel lists; with several, an error that lists them with their names. */
+  async #onlyAccount(
+    channels: CaptainChannels,
+    target: StoredTarget,
+    channelId: string,
+  ): Promise<{ channelId: string; senderId: string }> {
+    const accounts = channels.accounts(target, channelId);
+    if (typeof accounts === "string")
+      throw new Error(`not sent to the chat app: ${accounts}`);
+    if (accounts.length === 1) return { channelId, senderId: accounts[0]! };
+    const named = await Promise.all(
+      accounts.map(async (id) => {
+        const name = await channels.nameOf(channelId, id);
+        return name === id ? id : `${id} (${name})`;
+      }),
+    );
+    throw new Error(
+      `that channel has ${accounts.length} accounts, so say which with senderId: ${named.join(", ")}`,
+    );
+  }
+
+  /**
+   * The one account `asked` names among those a message to `target` can reach, only in `channelId`
+   * when given (see `namedBy`; an account whose name is only its id has no name to match). None or
+   * several is an error that lists every account, so the call can be made again with the ids.
+   */
+  async #find(
+    channels: CaptainChannels,
+    target: StoredTarget,
+    asked: string,
+    channelId: string | undefined,
+  ): Promise<{ channelId: string; senderId: string }> {
+    if (channelId !== undefined) {
+      const accounts = channels.accounts(target, channelId);
+      if (typeof accounts === "string")
+        throw new Error(`not sent to the chat app: ${accounts}`);
+    }
+    const listed = channels.listed(target, channelId);
+    if (listed.length === 0)
+      throw new Error(
+        "not sent to the chat app: no connected channel writes into this conversation",
+      );
+    const found = await namedBy(
+      asked,
+      listed,
+      (account) => account.senderId,
+      async () =>
+        (await channels.candidates(target, channelId)).map((account) => ({
+          item: account,
+          name: account.name === account.senderId ? undefined : account.name,
+        })),
+    );
+    if (found.length === 1) {
+      const { channelId, senderId } = found[0]!;
+      return { channelId, senderId };
+    }
+    const all = (await channels.candidates(target, channelId))
+      .map(
+        (account) =>
+          `${account.name} (channelId ${account.channelId}, senderId ${account.senderId})`,
+      )
+      .join("; ");
+    throw new Error(
+      `${found.length === 0 ? "no account goes" : `${found.length} accounts go`} by "${asked.trim()}" here. The accounts are: ${all}. Call again with senderId set to one id, and channelId.`,
+    );
+  }
+
+  /** Send to the account, as Captain; the platform's refusal is an error, saying what was posted already. */
+  async #push(
+    push: PushRoute,
+    captainId: string,
+    words: string,
+    postedAs: string | null,
+    block?: string,
+  ): Promise<string> {
+    const speaker = this.#deps.agents.get(captainId)?.name.trim();
+    const outcome = await push.channels.push(
+      push.target,
+      push.to,
+      words,
+      speaker || undefined,
+      block,
+    );
+    if (outcome.sent) return outcome.via;
+    throw new Error(
+      `${postedAs === null ? "" : `posted in the group (message ${postedAs}), but `}not sent to the chat app: ${outcome.reason}`,
+    );
   }
 
   /** Explicit name from the product plan; `assign` is the shorter internal spelling. */
@@ -930,6 +1222,17 @@ export class CaptainService {
     });
     this.#deps.changed();
     return operation;
+  }
+
+  /** The proposals that wait for the user's decision and were made in a conversation, oldest first. */
+  pendingProposals(conversationId: string): CaptainOperationView[] {
+    return this.#deps.store
+      .pendingOperations()
+      .filter(
+        (operation) =>
+          this.proposals.handles(operation) &&
+          operation.payload.originConversationId === conversationId,
+      );
   }
 
   async decideOperation(

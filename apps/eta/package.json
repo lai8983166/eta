@@ -8,6 +8,7 @@
   "scripts": {
     "//": "Not `build`: turbo would run it on every check. One file with everything inside, as a release ships it.",
     "build:host": "bun scripts/build-host.ts",
+    "check:web-fetch": "bun scripts/check-web-fetch.ts",
     "dev": "bun --watch src/main.ts --allow-origin http://127.0.0.1:${ETA_WEB_PORT:-3000}",
     "start": "bun src/main.ts",
     "typecheck": "bun check",

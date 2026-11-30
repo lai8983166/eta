@@ -26,6 +26,7 @@ import { formatLocale, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { activeReply, memberStatus } from "./member-status";
 import { MemberStepsLedger, MemberStepsToggle } from "./member-steps";
+import { SocialAccounts } from "./social-accounts";
 
 /** The bar atop the member list. */
 
@@ -231,6 +232,14 @@ export function ConversationMembers(props: {
           </View>
         )}
       </Each>
+      <If when={props.info?.id}>
+        {(id) => (
+          <SocialAccounts
+            conversationId={id()}
+            captain={props.info?.kind === "captain"}
+          />
+        )}
+      </If>
     </>
   );
 }

@@ -9,15 +9,18 @@
  * - `GET /machines/connect` (a WebSocket) is the link. The daemon proves itself with its device
  *   credential in the handshake; the primary checks the digest. Every connection that gets in is
  *   a new epoch, and a newer one from the same device takes the older one's place.
- * - `GET /machines/daemon/<platform>` hands a daemon the build this primary carries for it, on the
- *   same credential: what a daemon fetches when it is told to replace itself.
+ * - `GET /machines/daemon/<platform>` hands a daemon this primary's build for it, on the same
+ *   credential: what a daemon fetches when it is told to replace itself and not told where else.
  * - `GET /machines/install.sh?code=` and `GET /machines/install/<platform>?code=` are what a new
  *   machine runs and fetches to install itself (`install-script.ts`): they answer while the
  *   install code is good, and do not use it up.
  *
- * A daemon is part of the primary: when one comes up reporting another build than the one carried
+ * A daemon is part of the primary: when one comes up reporting another build than the primary's
  * (`builds.ts`), it is told to replace itself before it is let do anything else, and comes back as
- * the new build. One that cannot (not run by a service, no build for its platform) is let in as it
+ * the new build. A released host does not carry the builds: it tells the daemon the file of its
+ * release and the daemon downloads that itself. The two download routes are for a host with the
+ * builds on its own disk, and for a daemon too old to be told an address, which a released host
+ * fetches the file for. One that cannot (not run by a service, no build for its platform) is let in as it
  * is, with the reason on its row, unless it speaks another link protocol, which it cannot be let in
  * with at all.
  *
@@ -136,6 +139,11 @@ export class MachineHub {
    * it had swapped the build in.
    */
   readonly #tried = new Map<string, { at: number; swapped: boolean }>();
+  /**
+   * Why this host could not hand a machine its build, when it could not: a daemon that asks the
+   * host for the file only learns the status, and the reason is the one worth showing.
+   */
+  readonly #unserved = new Map<string, string>();
 
   constructor(options: MachineHubOptions) {
     this.#options = options;
@@ -397,7 +405,11 @@ export class MachineHub {
       facts.platform === undefined ? undefined : builds?.get(facts.platform);
     let refused: string | undefined;
     if (build === undefined)
-      refused = `this primary carries no daemon build for ${facts.platform ?? "its platform"}`;
+      refused =
+        facts.platform === undefined
+          ? "it did not say what platform it is"
+          : (builds?.missing(facts.platform) ??
+            "this primary has no daemon builds");
     else if (facts.install !== "service")
       refused =
         facts.install === "source"
@@ -432,10 +444,15 @@ export class MachineHub {
       }, UPDATING_MS),
     );
     this.#options.changed();
+    this.#unserved.delete(id);
     try {
       const answer = await connection.daemon(
         "upgrade",
-        { version: build.version, sha256: build.sha256 },
+        {
+          version: build.version,
+          sha256: build.sha256,
+          ...(build.asset === undefined ? {} : { asset: build.asset }),
+        },
         { timeoutMs: UPGRADE_TIMEOUT_MS },
       );
       if (answer.ok) {
@@ -444,7 +461,7 @@ export class MachineHub {
         this.#options.changed();
         return true;
       }
-      machines.setUpdateError(id, answer.reason);
+      machines.setUpdateError(id, this.#unserved.get(id) ?? answer.reason);
     } catch (error) {
       machines.setUpdateError(
         id,
@@ -530,23 +547,39 @@ export class MachineHub {
       return new Response("invalid or expired code\n", { status: 403 });
     }
     if (script)
-      return new Response(installScript(url.origin, code), {
-        headers: {
-          "content-type": "text/x-shellscript; charset=utf-8",
-          "cache-control": "no-store",
-        },
-      });
-    const build = this.#options.builds?.get(
-      url.pathname.slice(INSTALL_DOWNLOAD_PATH.length + 1),
-    );
-    if (build === undefined)
       return new Response(
-        "this host carries no daemon build for that platform\n",
+        installScript(url.origin, code, this.#options.builds),
         {
-          status: 404,
+          headers: {
+            "content-type": "text/x-shellscript; charset=utf-8",
+            "cache-control": "no-store",
+          },
         },
       );
-    return new Response(Bun.file(await build.path()), {
+    return await this.#build(
+      url.pathname.slice(INSTALL_DOWNLOAD_PATH.length + 1),
+    );
+  }
+
+  /** The executable for a platform, or why this host cannot hand it out. */
+  async #build(platform: string, machineId?: string): Promise<Response> {
+    const { builds } = this.#options;
+    const build = builds?.get(platform);
+    if (build === undefined)
+      return new Response(
+        `${builds?.missing(platform) ?? "this host has no daemon builds"}\n`,
+        { status: 404 },
+      );
+    let path: string;
+    try {
+      path = await build.path();
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      this.#options.warn(`[eta] no daemon build for ${platform}: ${why}`);
+      if (machineId !== undefined) this.#unserved.set(machineId, why);
+      return new Response(`${why}\n`, { status: 502 });
+    }
+    return new Response(Bun.file(path), {
       headers: {
         "content-type": "application/octet-stream",
         "cache-control": "no-store",
@@ -563,17 +596,10 @@ export class MachineHub {
     const machine = this.#authenticate(request);
     if (machine === undefined || machine.status === "pending")
       return new Response("unauthorized", { status: 401 });
-    const build = this.#options.builds?.get(
+    return await this.#build(
       pathname.slice(DAEMON_DOWNLOAD_PATH.length + 1),
+      machine.id,
     );
-    if (build === undefined)
-      return new Response("no such build", { status: 404 });
-    return new Response(Bun.file(await build.path()), {
-      headers: {
-        "content-type": "application/octet-stream",
-        "cache-control": "no-store",
-      },
-    });
   }
 
   /** The machine whose device credential the request carries, if it is good. */

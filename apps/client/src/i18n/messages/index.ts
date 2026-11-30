@@ -1,4 +1,5 @@
 import { artifactsMessages } from "./artifacts";
+import { channelsMessages } from "./channels";
 import { chatMessages } from "./chat";
 import { commonMessages } from "./common";
 import { connectionMessages } from "./connection";
@@ -17,6 +18,7 @@ import { usageMessages } from "./usage";
 
 export const clientMessages = {
   ...artifactsMessages,
+  ...channelsMessages,
   ...chatMessages,
   ...commonMessages,
   ...connectionMessages,

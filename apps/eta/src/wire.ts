@@ -145,6 +145,20 @@ export class Args {
     return this.#values[key] === undefined ? undefined : this.strings(key);
   }
 
+  /** An object of strings if one was sent; `undefined` when the field is absent. */
+  optionalStringMap(key: string): Record<string, string> | undefined {
+    const value = this.#values[key];
+    if (value === undefined) return undefined;
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      Array.isArray(value) ||
+      !Object.values(value).every((item) => typeof item === "string")
+    )
+      throw new TypeError(`${this.#call}: ${key} must be an object of strings`);
+    return value as Record<string, string>;
+  }
+
   /** A list of `[start, end]` integer pairs; absent is empty. */
   integerPairs(key: string): [number, number][] {
     const value = this.#values[key];

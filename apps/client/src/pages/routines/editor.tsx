@@ -139,6 +139,7 @@ export function RoutineEditor(props: {
   );
   const triggerDrafts = signal<Record<string, string>>({});
   const triggerTouched = signal<Record<string, boolean>>({});
+  const triggerConfigEdited = signal(false);
 
   const c = colors();
   const type = textFaces();
@@ -196,6 +197,7 @@ export function RoutineEditor(props: {
     triggerConfig.set({});
     triggerDrafts.set({});
     triggerTouched.set({});
+    triggerConfigEdited.set(false);
 
     const sources = [
       ...new Set(
@@ -217,6 +219,7 @@ export function RoutineEditor(props: {
     triggerConfig.set({});
     triggerDrafts.set({});
     triggerTouched.set({});
+    triggerConfigEdited.set(false);
 
     const provider = triggerProvider();
     const matched = catalogTriggers().filter(
@@ -243,6 +246,7 @@ export function RoutineEditor(props: {
     triggerConfig.set(nextState.config);
     triggerDrafts.set(nextState.drafts);
     triggerTouched.set({});
+    triggerConfigEdited.set(true);
   }
 
   async function loadTriggers(refresh = false) {
@@ -387,16 +391,27 @@ export function RoutineEditor(props: {
         effectiveMode !== "webhook" && pollText !== ""
           ? Number(pollText)
           : null;
+      // Controls materialize schema defaults, but an unrelated edit must not persist them.
+      const savedConfig =
+        existingTrigger !== null &&
+        !triggerConfigEdited() &&
+        existingTrigger.provider === triggerProvider().trim() &&
+        existingTrigger.source === triggerSource().trim() &&
+        existingTrigger.trigger === triggerSlug().trim()
+          ? { ...existingTrigger.config }
+          : undefined;
       nextTrigger = {
         provider: triggerProvider().trim(),
         source: triggerSource().trim(),
         trigger: triggerSlug().trim(),
         accountId: triggerAccountId() || null,
-        config: buildTriggerConfigPayload(
-          triggerFields(),
-          triggerConfig(),
-          triggerDrafts(),
-        ),
+        config:
+          savedConfig ??
+          buildTriggerConfigPayload(
+            triggerFields(),
+            triggerConfig(),
+            triggerDrafts(),
+          ),
         mode: effectiveMode,
         pollingIntervalMinutes,
       };
@@ -667,15 +682,17 @@ export function RoutineEditor(props: {
             if (mode !== "poll") pollingIntervalText.set("");
           }}
           onChangePollingInterval={pollingIntervalText.set}
-          onChangeConfig={(key, value) =>
+          onChangeConfig={(key, value) => {
+            triggerConfigEdited.set(true);
             triggerConfig.update((prev) => {
               const next = { ...prev };
               if (value === undefined) delete next[key];
               else next[key] = value;
               return next;
-            })
-          }
+            });
+          }}
           onChangeDraft={(key, text) => {
+            triggerConfigEdited.set(true);
             triggerDrafts.update((prev) => ({ ...prev, [key]: text }));
             triggerTouched.update((prev) => ({ ...prev, [key]: true }));
           }}

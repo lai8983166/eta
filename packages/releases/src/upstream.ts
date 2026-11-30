@@ -127,6 +127,23 @@ export function parseUpstream(given: string): Upstream {
   };
 }
 
+/**
+ * Where anyone can download a file of the release tagged `tag`, with no API and no credential:
+ * what a machine installing a daemon is sent to (`apps/eta/src/machines/builds.ts`). On GitHub and
+ * GitHub Enterprise it is the repository's page address; any other server is expected to keep its
+ * files under the address it answers the API at, `<api>/releases/download/<tag>/<name>`.
+ */
+export function releaseAssetUrl(
+  upstream: Upstream,
+  tag: string,
+  name: string,
+): string {
+  const file = `releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+  if (upstream.kind === "other") return `${upstream.api}/${file}`;
+  const repository = upstream.api.slice(`${upstream.root}/repos/`.length);
+  return `https://${upstream.host}/${repository}/${file}`;
+}
+
 /** `parseUpstream`'s label, or what can be shown of something it cannot read. */
 export function upstreamLabel(text: string): string {
   try {

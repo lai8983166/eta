@@ -25,6 +25,7 @@ import {
   hostAsset,
   parseSums,
   parseUpstream,
+  releaseAssetUrl,
   Releases,
   releaseToken,
   upstreamLabel,
@@ -994,6 +995,24 @@ describe("where releases come from", () => {
   it.each(SHAPES)("reads %s", (text, kind, api, label) => {
     expect(parseUpstream(text)).toMatchObject({ kind, api, label });
     expect(parseUpstream(label).api).toBe(api);
+  });
+
+  it("knows where anyone can download a release's file, on each kind of server", () => {
+    const at = (upstream: string) =>
+      releaseAssetUrl(
+        parseUpstream(upstream),
+        "v0.6.0",
+        "eta-daemon-linux-x64.gz",
+      );
+    expect(at("someone/fork")).toBe(
+      "https://github.com/someone/fork/releases/download/v0.6.0/eta-daemon-linux-x64.gz",
+    );
+    expect(at("https://ghe.corp:8443/api/v3/repos/someone/fork")).toBe(
+      "https://ghe.corp:8443/someone/fork/releases/download/v0.6.0/eta-daemon-linux-x64.gz",
+    );
+    expect(at("http://127.0.0.1:9900/repos/o/r")).toBe(
+      "http://127.0.0.1:9900/repos/o/r/releases/download/v0.6.0/eta-daemon-linux-x64.gz",
+    );
   });
 
   it("tells gh the server, and keeps a token on the API", () => {

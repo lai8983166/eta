@@ -35,6 +35,7 @@ import { AppError, scrapeUrl } from "@searxng-js/sex-scrape";
 import { search } from "@searxng-js/sex-search";
 import { SearxngService } from "@searxng-js/sex-searxng";
 import pLimit from "p-limit";
+import { workerUrl } from "../resources";
 
 export interface WebOptions {
   /** An external SearXNG (its base URL). Without one the host runs the prebuilt one, where it can. */
@@ -80,6 +81,10 @@ const CHANNELS = ["scrape", "search", "searxng", "page"].map(
 );
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** Results per source when the call does not say (`web_search`'s `limit`). */
+const DEFAULT_RESULTS = 5;
+/** The most results per source sex-search takes a call to ask for. */
+const MAX_ASKED = 100;
 /** The same budget a file read has (`@eta/execution`'s `DEFAULT_MAX_BYTES`). */
 const DEFAULT_PAGE_BYTES = 50 * 1024;
 /** A page larger than this is refused by the fetch, before any of it is read into Markdown. */
@@ -123,6 +128,7 @@ export class Web {
   /** Whether `search` can run: given a SearXNG, or on a platform with a prebuilt one. */
   readonly searchable: boolean;
   private closed = false;
+  private warnedUnusable = false;
   /**
    * What the config opens in private networks: `false`, or one allowlist object for as long as
    * the config says the same (sex-egress keeps its address cache per object).
@@ -136,9 +142,15 @@ export class Web {
     this.pageBytes = options.pageBytes ?? DEFAULT_PAGE_BYTES;
     // Workers start on the first page and stay until `close`; extraction is CPU work, and a big
     // page must not stall every session's event loop.
+    // A compiled host names the worker it carries; from source the library finds its own.
+    const extractWorker = workerUrl("extract");
     this.extractPool = new ExtractPool({
       size: 2,
       taskTimeoutMs: Math.max(10_000, this.timeoutMs),
+      // A URL: node:worker_threads takes a string as a path, not as a file: URL.
+      ...(extractWorker === undefined
+        ? {}
+        : { workerUrl: new URL(extractWorker) }),
     });
     const external =
       options.searxngUrl !== undefined && options.searxngUrl !== "";
@@ -232,6 +244,7 @@ export class Web {
     signal?: AbortSignal,
   ): Promise<SearchOutcome> {
     const searxng = this.searxngService();
+    const limit = request.limit ?? DEFAULT_RESULTS;
     const { data, warning } = await search(
       {
         settings: this.settings(),
@@ -241,10 +254,23 @@ export class Web {
         // The search waits for a SearXNG that is still starting within its signal and timeout.
         searxng,
       },
-      request,
+      // More than asked for, so the results left out below still leave `limit`: on 2026-11-29
+      // Brave's were half of a page or more. sex-search pages on until it has this many.
+      { ...request, limit: Math.min(MAX_ASKED, limit * 3) },
       signal,
     );
-    return { data, warning };
+    const dropped = { count: 0 };
+    const kept: SearchData = { ...data };
+    if (data.web !== undefined) kept.web = usable(data.web, limit, dropped);
+    if (data.news !== undefined) kept.news = usable(data.news, limit, dropped);
+    if (dropped.count > 0 && !this.warnedUnusable) {
+      this.warnedUnusable = true;
+      this.options.warn(
+        `[eta] web: search: left out ${dropped.count} result(s) with no address to open (an engine of SearXNG ` +
+          "gave a link without a host, such as Brave's /go/v1/ redirects); said once per run",
+      );
+    }
+    return { data: kept, warning };
   }
 
   async close(): Promise<void> {
@@ -409,6 +435,36 @@ export function blockedHere(error: unknown): unknown {
         ? `${where} is on the host itself; to allow local services, turn on "Allow local services (localhost)" in Settings › Network › Private network.`
         : `${where} is in a private network; to allow it, add it in Settings › Network › Private network.`;
   return new AppError("PRIVATE_NETWORK_BLOCKED", message, error.details);
+}
+
+/**
+ * Whether a result's URL is one an agent can open: absolute http(s) with a host that has a dot in
+ * it (or is an IP literal). SearXNG passes on what an engine scraped, and Brave's web results now
+ * link through its own relative redirect (`/go/v1/<token>`), which comes out as `http:///go/v1/…`:
+ * no host, and `new URL` would read `go` as one. The target is only known to Brave, so such a
+ * result is left out rather than resolved through it.
+ */
+function openableUrl(url: string | undefined): boolean {
+  if (url === undefined || !/^https?:\/\/[^/?#\\\s]/i.test(url)) return false;
+  try {
+    const { hostname } = new URL(url);
+    return hostname.includes(".") || hostname.startsWith("[");
+  } catch {
+    return false;
+  }
+}
+
+/** The first `limit` results with an address to open, numbered again; counts the others. */
+function usable<
+  T extends { url?: string | undefined; position?: number | undefined },
+>(results: readonly T[], limit: number, dropped: { count: number }): T[] {
+  const kept = results.filter((result) => openableUrl(result.url));
+  dropped.count += results.length - kept.length;
+  return kept
+    .slice(0, limit)
+    .map((result, i) =>
+      result.position === undefined ? result : { ...result, position: i + 1 },
+    );
 }
 
 function pageOf(document: Document, url: string): CachedPage {

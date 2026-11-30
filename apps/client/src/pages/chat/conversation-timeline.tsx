@@ -25,6 +25,7 @@ import { control, icon, opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { channelMarkOf, ChannelMessage } from "./channel-message";
 import { Message } from "./message";
 import { questionRowIndex } from "./question-row";
 import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
@@ -353,44 +354,58 @@ export function ConversationTimeline(props: {
           {(message) => {
             const row = (
               <If
-                when={!isSystemNotice(message())}
-                else={<SystemNotice item={message()} phone={phone()} />}
+                when={channelMarkOf(message())}
+                else={
+                  <If
+                    when={!isSystemNotice(message())}
+                    else={<SystemNotice item={message()} phone={phone()} />}
+                  >
+                    <Message
+                      item={message()}
+                      onReadDraft={readDraft}
+                      registerAction={registerAction}
+                      additions={props.additions.get(message().id) ?? []}
+                      canInsert={
+                        host.state().status === "open" &&
+                        props.recipients.has(message().id)
+                      }
+                      onInsert={() => props.onInsert(message())}
+                      inserting={props.insertingId === message().id}
+                      onInsertClose={props.onInsertClose}
+                      insertPanel={props.insertPanel}
+                      sameFailureAsNext={sameFailures().has(message().id)}
+                      delivery={props.deliveries?.get(message().id)}
+                      phone={phone()}
+                      compact={props.compact}
+                      captain={props.captain}
+                      members={props.members}
+                      onTask={props.onTask}
+                      onPending={props.onPending}
+                      onArtifact={props.onArtifact}
+                      onWidgetDraft={(text) =>
+                        props.onWidgetDraft(message().conversationId, text)
+                      }
+                      onSelectionChange={(event, reply) =>
+                        quoteSelection.select(message(), event, reply)
+                      }
+                      onRetry={
+                        props.onRetryReply
+                          ? () => props.onRetryReply?.(message())
+                          : undefined
+                      }
+                      onMember={props.onMember}
+                    />
+                  </If>
+                }
               >
-                <Message
-                  item={message()}
-                  onReadDraft={readDraft}
-                  registerAction={registerAction}
-                  additions={props.additions.get(message().id) ?? []}
-                  canInsert={
-                    host.state().status === "open" &&
-                    props.recipients.has(message().id)
-                  }
-                  onInsert={() => props.onInsert(message())}
-                  inserting={props.insertingId === message().id}
-                  onInsertClose={props.onInsertClose}
-                  insertPanel={props.insertPanel}
-                  sameFailureAsNext={sameFailures().has(message().id)}
-                  delivery={props.deliveries?.get(message().id)}
-                  phone={phone()}
-                  compact={props.compact}
-                  captain={props.captain}
-                  members={props.members}
-                  onTask={props.onTask}
-                  onPending={props.onPending}
-                  onArtifact={props.onArtifact}
-                  onWidgetDraft={(text) =>
-                    props.onWidgetDraft(message().conversationId, text)
-                  }
-                  onSelectionChange={(event, reply) =>
-                    quoteSelection.select(message(), event, reply)
-                  }
-                  onRetry={
-                    props.onRetryReply
-                      ? () => props.onRetryReply?.(message())
-                      : undefined
-                  }
-                  onMember={props.onMember}
-                />
+                {(mark) => (
+                  <ChannelMessage
+                    item={message()}
+                    mark={mark()}
+                    phone={phone()}
+                    compact={props.compact}
+                  />
+                )}
               </If>
             );
             return onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row;

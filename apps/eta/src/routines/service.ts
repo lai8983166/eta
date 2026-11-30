@@ -13,9 +13,14 @@ import type {
   TriggerProviderStatus,
 } from "@eta/client-contracts";
 import type { Scheduler } from "./scheduler";
-import type { RoutineRecord, RoutineStore } from "./store";
+import type {
+  RoutineRecord,
+  RoutineStore,
+  RoutineTriggerRecord,
+} from "./store";
 import type { TriggerHub } from "./triggers";
 import { Buffer } from "node:buffer";
+import { isDeepStrictEqual } from "node:util";
 import { checkSchedule, checkTimezone, parseSchedule } from "./schedule";
 
 /** What a routine may be made of, so a brief cannot be a book and a name cannot be a paragraph. */
@@ -128,12 +133,21 @@ export class RoutineService {
         : patch.schedule === null
           ? null
           : parseSchedule(patch.schedule);
-    const trigger =
+    const requestedTrigger =
       patch.trigger === undefined
         ? undefined
         : patch.trigger === null
           ? null
           : parseTrigger(patch.trigger, this.#deps.triggers);
+    // The editor submits the complete trigger on every save. An unchanged definition must not
+    // discard its live binding or retire the events still waiting for a run.
+    const trigger =
+      requestedTrigger !== undefined &&
+      requestedTrigger !== null &&
+      previousTrigger !== undefined &&
+      sameTrigger(requestedTrigger, previousTrigger)
+        ? undefined
+        : requestedTrigger;
 
     const nextSchedule = schedule === undefined ? before.schedule : schedule;
     const hasTriggerAfter =
@@ -205,6 +219,23 @@ export class RoutineService {
       return { triggers: [], providers: [] };
     return await this.#deps.triggers.listTriggers(filter);
   }
+}
+
+function sameTrigger(
+  candidate: RoutineTrigger,
+  previous: RoutineTriggerRecord,
+): boolean {
+  return (
+    candidate.provider === previous.provider &&
+    candidate.source === previous.source &&
+    candidate.trigger === previous.triggerSlug &&
+    candidate.accountId === previous.accountId &&
+    isDeepStrictEqual(candidate.config, previous.config) &&
+    // Clients edit the public effective view, which may include provider defaults or fallbacks.
+    candidate.mode === (previous.effectiveMode ?? previous.requestedMode) &&
+    candidate.pollingIntervalMinutes ===
+      (previous.pollingInterval ?? previous.requestedPollingInterval)
+  );
 }
 
 function parseTrigger(value: unknown, hub?: TriggerHub): RoutineTrigger {

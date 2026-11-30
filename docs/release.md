@@ -42,9 +42,10 @@ Pipeline order:
 1. `prepare`: read the version from the tag, open a draft Release.
 2. `check`: runs alongside the build, the full `bun run check`, not `--affected`. If it fails nothing is published and the draft stays.
    `migrations` runs alongside it too: every migration in the previous `v*` tag (pre-release tags included) must be unchanged, see "Pre-releases".
-3. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and only then uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
-4. `cross`: `upgrade-cross.yml` upgrades from the previous stable release to this draft on Linux — and, for a pre-release tag, from the pre-release before it as well — see "Cross-version upgrade test" below. With no previous release, or if the previous one is older than the earliest seed (e.g. v0.1.0, which cannot self-upgrade), it is skipped and noted in the run summary; a skipped `cross` publishes nothing, so an rc with no seed for its predecessor is the one case worth checking by hand.
-5. `publish`: only runs if everything before it succeeded, computes `SHA256SUMS` from the draft, then publishes. If any step fails the Release stays a draft and users cannot see it.
+3. `daemons`: builds `eta-daemon` for every platform once (`bun run --cwd apps/daemon build:release`), uploads each as `eta-daemon-<platform>.gz` to the draft, and hands its `manifest.json` to the builds. Hosts do not carry daemons: a machine downloads its own from the release, with the hash from this manifest.
+4. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and only then uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
+5. `cross`: `upgrade-cross.yml` upgrades from the previous stable release to this draft on Linux — and, for a pre-release tag, from the pre-release before it as well — see "Cross-version upgrade test" below. With no previous release, or if the previous one is older than the earliest seed (e.g. v0.1.0, which cannot self-upgrade), it is skipped and noted in the run summary; a skipped `cross` publishes nothing, so an rc with no seed for its predecessor is the one case worth checking by hand.
+6. `publish`: only runs if everything before it succeeded, checks the daemons in the draft against the manifest the hosts were built with, computes `SHA256SUMS` from the draft, then publishes. If any step fails the Release stays a draft and users cannot see it.
 
 The desktop app is no longer built and WebKit and Xvfb are no longer installed, so host releases are no longer slowed down by the Ubuntu image.
 
@@ -60,15 +61,18 @@ gh workflow run release.yml --ref v0.2.0
 
 Releases for `v*`:
 
-| File                       | Platform    | What it is                                                                    |
-| -------------------------- | ----------- | ----------------------------------------------------------------------------- |
-| `eta-host-linux-x64`       | Linux x64   | host                                                                          |
-| `eta-host-darwin-arm64`    | macOS arm64 | host                                                                          |
-| `eta-host-windows-x64.exe` | Windows x64 | host                                                                          |
-| `eta-host.json`            |             | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
-| `SHA256SUMS`               |             | Checksums of everything above                                                 |
+| File                       | Platform                       | What it is                                                                    |
+| -------------------------- | ------------------------------ | ----------------------------------------------------------------------------- |
+| `eta-host-linux-x64`       | Linux x64                      | host                                                                          |
+| `eta-host-darwin-arm64`    | macOS arm64                    | host                                                                          |
+| `eta-host-windows-x64.exe` | Windows x64                    | host                                                                          |
+| `eta-daemon-<platform>.gz` | Linux and macOS, x64 and arm64 | the daemon, gzipped; what a new machine downloads                             |
+| `eta-host.json`            |                                | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
+| `SHA256SUMS`               |                                | Checksums of everything above                                                 |
 
-The host is a single uncompressed file containing the pages, database migrations, CLIProxyAPI and the daemons for every platform. It is uncompressed because zstd would save only about a third (the daemons inside are already compressed) while requiring the downloading machine to have zstd, and the checksum would no longer cover the file that actually runs.
+The host is a single file containing the page, database migrations and CLIProxyAPI (zstd-compressed inside, unpacked on first start), and the manifest of the daemons released with it. The daemons are separate files: a machine downloads the one for its platform itself. They are gzip rather than zstd or xz because a bare Linux or macOS can open gzip with nothing installed (linux-x64: 111 MB as built, 46 MB gzipped, 41 MB with zstd -9, 36 MB with xz).
+
+`bun apps/eta/scripts/build-host.ts` on its own builds a host no release knows: it builds the daemons too and lays them out in `daemon/` beside the executable, where that host serves them from.
 
 Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`.
 

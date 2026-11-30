@@ -520,6 +520,213 @@ describe("triggerHub catalog, lifecycle, and error isolation", () => {
     await t.act("delete", { routineId: failedFirst.id });
     expect(t.fake.instances.has(instId)).toBe(false);
   });
+
+  it("keeps an unchanged trigger and its pending events across unrelated edits", async () => {
+    active = await setup(() => say("ok"));
+    const t = active;
+    const { routine } = await t.act<"create", { routine: RoutineSummary }>(
+      "create",
+      {
+        name: "Original name",
+        brief: "Watch commits.",
+        schedule: null,
+        trigger: {
+          provider: "composio",
+          source: "github",
+          trigger: "GITHUB_COMMIT_EVENT",
+          config: {
+            repository: { owner: "acme", repo: "eta" },
+            include: ["push"],
+          },
+        },
+        timezone: "UTC",
+      },
+    );
+    await t.watch(routine.id);
+    const instId = t.sections(routine.id).info().trigger!.instanceId!;
+    await until(() =>
+      [...t.fake.connections].some((conn) => conn.data.subscribed),
+    );
+
+    t.w.host.product.captain.setSetting("supervisorEnabled", false, null);
+    await until(
+      () => t.w.host.product.routines.runner.status().captainOn === false,
+    );
+    t.fake.pushEvent({
+      eventId: "msg_keep_on_rename",
+      instanceId: instId,
+      payload: { important: "keep" },
+    });
+    await until(
+      () =>
+        t.w.host.product.routines.store.triggerEventsOfRoutine(routine.id)[0]
+          ?.state === "pending",
+    );
+
+    // The editor submits its complete trigger on every save, even a name-only edit.
+    const current = t.w.host.product.routines.store.triggerView(routine.id)!;
+    const persisted = t.w.host.product.routines.store.trigger(routine.id)!;
+    const replacements = () =>
+      t.fake.requests.filter(
+        (request) =>
+          request.method === "DELETE" ||
+          (request.method === "POST" && request.path.endsWith("/upsert")),
+      );
+    const initialReplacements = replacements().length;
+    const unchangedTrigger = {
+      provider: current.provider,
+      source: current.source,
+      trigger: current.trigger,
+      accountId: current.accountId,
+      // JSON object key order does not change the trigger definition.
+      config: {
+        include: ["push"],
+        repository: { repo: "eta", owner: "acme" },
+      },
+      mode: current.mode,
+      pollingIntervalMinutes: current.pollingIntervalMinutes,
+    };
+    await t.act("update", {
+      routineId: routine.id,
+      name: "Renamed",
+      trigger: unchangedTrigger,
+    });
+
+    expect(
+      t.w.host.product.routines.store.triggerEventsOfRoutine(routine.id)[0]
+        ?.state,
+    ).toBe("pending");
+    expect(t.w.host.product.routines.store.trigger(routine.id)).toEqual(
+      persisted,
+    );
+    expect(replacements()).toHaveLength(initialReplacements);
+    expect(t.fake.instances.get(instId)?.enabled).toBe(true);
+
+    // A full-form enable/disable edit still controls the existing remote instance.
+    await t.act("update", {
+      routineId: routine.id,
+      enabled: false,
+      trigger: unchangedTrigger,
+    });
+    expect(
+      t.w.host.product.routines.store.trigger(routine.id)?.instanceId,
+    ).toBe(instId);
+    expect(t.fake.instances.get(instId)?.enabled).toBe(false);
+    await t.act("update", {
+      routineId: routine.id,
+      enabled: true,
+      trigger: unchangedTrigger,
+    });
+    expect(
+      t.w.host.product.routines.store.trigger(routine.id)?.instanceId,
+    ).toBe(instId);
+    expect(t.fake.instances.get(instId)?.enabled).toBe(true);
+    expect(
+      t.w.host.product.routines.store.triggerEventsOfRoutine(routine.id)[0]
+        ?.state,
+    ).toBe("pending");
+    expect(replacements()).toHaveLength(initialReplacements);
+
+    // A real trigger edit keeps the original replacement and event-retirement behavior.
+    await t.act("update", {
+      routineId: routine.id,
+      trigger: {
+        ...unchangedTrigger,
+        config: { ...unchangedTrigger.config, include: ["issues"] },
+      },
+    });
+    expect(replacements()).toHaveLength(initialReplacements + 2);
+    const changed = t.w.host.product.routines.store.trigger(routine.id)!;
+    expect(changed.instanceId).not.toBeNull();
+    expect(
+      t.fake.requests.filter(
+        (request) =>
+          request.method === "DELETE" &&
+          request.path === `/api/v3.1/trigger_instances/manage/${instId}`,
+      ),
+    ).toHaveLength(1);
+    expect(t.fake.instances.get(changed.instanceId!)?.enabled).toBe(true);
+    expect(t.fake.instances.get(changed.instanceId!)?.config).toMatchObject({
+      include: ["issues"],
+    });
+    expect(
+      t.w.host.product.routines.store.triggerEventsOfRoutine(routine.id)[0]
+        ?.state,
+    ).toBe("expired");
+  });
+
+  it("keeps an effective fallback view but replaces a mixed delivery edit", async () => {
+    active = await setup(() => say("ok"));
+    const t = active;
+    const { routine } = await t.act<"create", { routine: RoutineSummary }>(
+      "create",
+      {
+        name: "Fallback Watch",
+        brief: "Watch commits.",
+        schedule: null,
+        trigger: {
+          provider: "composio",
+          source: "github",
+          trigger: "GITHUB_COMMIT_EVENT",
+          mode: "webhook",
+        },
+        timezone: "UTC",
+      },
+    );
+    await t.watch(routine.id);
+    const store = t.w.host.product.routines.store;
+    const instId = store.trigger(routine.id)!.instanceId!;
+    store.updateTriggerState(routine.id, {
+      effectiveMode: "poll",
+      pollingInterval: 30,
+      fallbackReason: "Webhook unavailable",
+    });
+    const persisted = store.trigger(routine.id)!;
+    const current = store.triggerView(routine.id)!;
+    const fallbackTrigger = {
+      provider: current.provider,
+      source: current.source,
+      trigger: current.trigger,
+      accountId: current.accountId,
+      config: current.config,
+      mode: current.mode,
+      pollingIntervalMinutes: current.pollingIntervalMinutes,
+    };
+    const replacements = () =>
+      t.fake.requests.filter(
+        (request) =>
+          request.method === "DELETE" ||
+          (request.method === "POST" && request.path.endsWith("/upsert")),
+      );
+    const initialReplacements = replacements().length;
+
+    // Saving the public poll/30 fallback view is not a trigger replacement.
+    await t.act("update", {
+      routineId: routine.id,
+      name: "Fallback Watch Renamed",
+      trigger: fallbackTrigger,
+    });
+    expect(store.trigger(routine.id)).toEqual(persisted);
+    expect(replacements()).toHaveLength(initialReplacements);
+
+    // Keeping poll but clearing its interval matches neither the requested nor effective pair.
+    await t.act("update", {
+      routineId: routine.id,
+      trigger: { ...fallbackTrigger, pollingIntervalMinutes: null },
+    });
+    expect(replacements()).toHaveLength(initialReplacements + 2);
+    expect(store.trigger(routine.id)).toMatchObject({
+      requestedMode: "poll",
+      requestedPollingInterval: null,
+    });
+    expect(
+      t.fake.requests.filter(
+        (request) =>
+          request.method === "DELETE" &&
+          request.path === `/api/v3.1/trigger_instances/manage/${instId}`,
+      ),
+    ).toHaveLength(1);
+  });
 });
 
 describe("trigger coalescing, dedupe, Captain-off TTL & restart recovery", () => {

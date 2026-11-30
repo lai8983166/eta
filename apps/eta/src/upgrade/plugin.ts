@@ -90,13 +90,27 @@ async function blockedBy(
     : { blocked: "other-file" };
 }
 
+/** What the settings say this host takes its releases from, if they say. */
+function savedUpstream(
+  settings: Pick<SettingStore, "get">,
+): string | undefined {
+  const stored = settings.get(UPSTREAM_SETTING);
+  return typeof stored === "string" ? stored : undefined;
+}
+
+/**
+ * Whose releases this host takes right now, as `parseUpstream` reads it: also where a machine
+ * downloads this host's daemon from (`machines/builds.ts`).
+ */
+export const upstreamOf = (settings: Pick<SettingStore, "get">): string =>
+  chooseUpstream({ saved: savedUpstream(settings) }).text;
+
 /** Which upstream counts here, and what the page needs to say about it. */
 function currentUpstream({ settings }: UpgradePluginOptions): {
   text: string;
   view: UpgradeUpstreamView;
 } {
-  const stored = settings.get(UPSTREAM_SETTING);
-  const saved = typeof stored === "string" ? stored : undefined;
+  const saved = savedUpstream(settings);
   const { source, text } = chooseUpstream({ saved });
   return {
     text,

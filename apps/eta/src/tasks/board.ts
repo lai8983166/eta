@@ -266,6 +266,7 @@ export class TaskBoard {
   readonly #deps: TaskBoardDeps;
   readonly #listeners = new Set<(change: BoardChange) => void>();
   readonly #statusListeners = new Set<(change: TaskStatusChange) => void>();
+  readonly #draftListeners = new Set<(draft: MessageView) => void>();
   #runs: TaskRuns | undefined;
   /** Settling the graph changes statuses, which asks for settling again: once is enough. */
   #settling = false;
@@ -283,6 +284,12 @@ export class TaskBoard {
   onChange(listener: (change: BoardChange) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  /** Be told of every draft an agent proposes, as it is written, until the returned function is called. */
+  onDrafted(listener: (draft: MessageView) => void): () => void {
+    this.#draftListeners.add(listener);
+    return () => this.#draftListeners.delete(listener);
   }
 
   /** Be told after a task's status change is committed, until the returned function is called. */
@@ -1217,6 +1224,7 @@ export class TaskBoard {
       },
     });
     this.#deps.changed([input.conversationId]);
+    for (const listener of [...this.#draftListeners]) listener(row);
     return row;
   }
 

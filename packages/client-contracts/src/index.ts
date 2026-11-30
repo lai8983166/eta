@@ -9,6 +9,7 @@ export * from "./acp";
 export * from "./acp-form";
 export * from "./artifacts";
 export * from "./captain";
+export * from "./channels";
 export * from "./context-usage";
 export type * from "./data";
 export * from "./diagnostics";

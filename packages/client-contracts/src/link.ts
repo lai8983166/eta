@@ -33,14 +33,18 @@ import type {
 export const LINK_PATH = "/machines/connect";
 export const ENROLL_PATH = "/machines/enroll";
 /**
- * Where a daemon fetches the build the primary carries for it: `<path>/<platform>`, with its
- * device credential, as on the link.
+ * Where a daemon fetches its build from the primary: `<path>/<platform>`, with its device
+ * credential, as on the link. A primary that has the builds on its own disk (run from source, or
+ * installed from a checkout) serves them here. A released host does not carry them: it names the
+ * release's file in `upgrade` and the daemon fetches that itself. A daemon too old to know that
+ * still asks here, and the released host then fetches the file for it.
  */
 export const DAEMON_DOWNLOAD_PATH = "/machines/daemon";
 /**
  * What a new machine runs to install itself: `curl -fsSL <primary>/machines/install.sh?code=<code> | sh`.
- * The script fetches the build from `INSTALL_DOWNLOAD_PATH/<platform>?code=<code>`; both answer only
- * while the install code is good, and neither uses it up (registering does).
+ * The script fetches the build from the host's release, or from `INSTALL_DOWNLOAD_PATH/<platform>?code=<code>`
+ * when the host has the builds on its own disk; both paths answer only while the install code is
+ * good, and neither uses it up (registering does).
  */
 export const INSTALL_SCRIPT_PATH = "/machines/install.sh";
 export const INSTALL_DOWNLOAD_PATH = "/machines/install";
@@ -200,6 +204,13 @@ export interface MachineActionResults {
   pluginPut: Record<string, never>;
 }
 
+/** A daemon build as a release publishes it: the executable gzipped, and what the file must be. */
+export interface DaemonAsset {
+  url: string;
+  sha256: string;
+  size: number;
+}
+
 /** What the primary asks of the daemon that may take a while (`svc` calls). */
 export interface DaemonServiceParams {
   skillFiles: import("./skill-files").SkillFileRequest;
@@ -214,12 +225,16 @@ export interface DaemonServiceParams {
   /** Run a script on the machine, the way the SSH transport does. */
   exec: { script: string; inputBase64?: string; timeoutMs?: number };
   /**
-   * Replace yourself with this build: fetch it from `DAEMON_DOWNLOAD_PATH/<platform>`, check it is
-   * these bytes and that it runs and says this version, swap it in keeping the old one, and exit
+   * Replace yourself with this build: fetch it, check it is these bytes (`sha256` is the
+   * executable's) and that it runs and says this version, swap it in keeping the old one, and exit
    * for the service manager to start the new one. A daemon that cannot (not a service, not a
    * compiled binary) refuses.
+   *
+   * With `asset` the build is a file of the primary's release, gzipped: the daemon fetches that
+   * address itself, with no credential, and checks the file before unpacking it. Without, it
+   * fetches the executable from the primary, `DAEMON_DOWNLOAD_PATH/<platform>`.
    */
-  upgrade: { version: string; sha256: string };
+  upgrade: { version: string; sha256: string; asset?: DaemonAsset };
   /** The external agent runtimes this machine has, with their models; `fresh` asks them again. */
   runtimes: { fresh?: boolean };
   /** One of this machine's runtimes' sign-in and plan usage, as it reports them. */

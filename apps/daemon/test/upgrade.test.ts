@@ -5,6 +5,7 @@
  * The "executables" here are shell scripts that print a version, which is all the trial run asks
  * of a build.
  */
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -38,7 +39,7 @@ async function setting(): Promise<{
   return { dir, exe, dataDir: dir };
 }
 
-const sha256 = (text: string): string =>
+const sha256 = (text: string | Uint8Array): string =>
   createHash("sha256").update(text).digest("hex");
 
 const identity = {
@@ -98,6 +99,86 @@ describe.skipIf(process.platform === "win32")("upgrade", () => {
     expect(await readFile(exe, "utf8")).toBe(script("v2"));
     expect(await readFile(`${exe}.prev`, "utf8")).toBe(script("v1"));
     expect(existsSync(join(dataDir, "upgrade.json"))).toBe(true);
+  });
+
+  it("downloads a release's file itself, with no credential, and swaps in what it unpacks to", async () => {
+    const { exe, dataDir } = await setting();
+    const packed = Bun.gzipSync(Buffer.from(script("v2")));
+    const asked: { url: string; authorization: string | null }[] = [];
+    const fetch = (async (url: string, init?: RequestInit) => {
+      asked.push({
+        url,
+        authorization: new Headers(init?.headers).get("authorization"),
+      });
+      return new Response(packed);
+    }) as unknown as typeof globalThis.fetch;
+    const url =
+      "https://github.com/o/r/releases/download/v2/eta-daemon-linux-x64.gz";
+    const done = await upgrade(
+      {
+        version: "v2",
+        sha256: sha256(script("v2")),
+        asset: { url, sha256: sha256(packed), size: packed.length },
+      },
+      {
+        identity,
+        dataDir,
+        version: "v1",
+        execPath: exe,
+        install: "service",
+        fetch,
+      },
+    );
+    expect(done).toEqual({ ok: true });
+    expect(asked).toEqual([{ url, authorization: null }]);
+    expect(await readFile(exe, "utf8")).toBe(script("v2"));
+    expect(await readFile(`${exe}.prev`, "utf8")).toBe(script("v1"));
+  });
+
+  it("says which machine could not download which address, and touches nothing", async () => {
+    const { exe, dataDir } = await setting();
+    const packed = Bun.gzipSync(Buffer.from(script("v2")));
+    const url = "https://releases.example/eta-daemon-linux-x64.gz";
+    const wanted = {
+      version: "v2",
+      sha256: sha256(script("v2")),
+      asset: { url, sha256: sha256(packed), size: packed.length },
+    };
+    const options = {
+      identity,
+      dataDir,
+      version: "v1",
+      execPath: exe,
+      install: "service" as const,
+      machine: "build-box",
+    };
+    const unreachable = (async () => {
+      throw new Error(
+        "Unable to connect. Is the computer able to access the url?",
+      );
+    }) as unknown as typeof globalThis.fetch;
+    expect(await upgrade(wanted, { ...options, fetch: unreachable })).toEqual({
+      ok: false,
+      reason: `build-box could not download ${url} (Unable to connect. Is the computer able to access the url?). A machine fetches the daemon itself, from the primary's release: it has to reach that address, and the release has to have the file.`,
+    });
+    expect(
+      await upgrade(wanted, { ...options, fetch: primary("", 404).fetch }),
+    ).toMatchObject({
+      ok: false,
+      reason: `build-box could not download ${url} (it answered 404). A machine fetches the daemon itself, from the primary's release: it has to reach that address, and the release has to have the file.`,
+    });
+    const other = sha256("another file");
+    expect(
+      await upgrade(wanted, {
+        ...options,
+        fetch: primary("another file").fetch,
+      }),
+    ).toEqual({
+      ok: false,
+      reason: `what build-box downloaded from ${url} is not the primary's daemon (sha256 ${other}, expected ${sha256(packed)})`,
+    });
+    expect(await readFile(exe, "utf8")).toBe(script("v1"));
+    expect(existsSync(`${exe}.next`)).toBe(false);
   });
 
   it("refuses bytes that are not the build asked for, and touches nothing", async () => {

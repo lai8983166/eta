@@ -612,6 +612,16 @@ export class CaptainStore {
     return row === null ? undefined : operationOf(row);
   }
 
+  /** The operations nobody has decided yet, oldest first. */
+  pendingOperations(): CaptainOperationView[] {
+    return this.#db
+      .query<OperationRow, []>(
+        "SELECT * FROM captain_operation WHERE status = 'pending' ORDER BY created_at, rowid",
+      )
+      .all()
+      .map(operationOf);
+  }
+
   operations(limit = 100): CaptainOperationView[] {
     return this.#db
       .query<OperationRow, [number]>(

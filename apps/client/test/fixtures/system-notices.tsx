@@ -1,18 +1,27 @@
 import type { MessageView } from "@eta/client-contracts";
-import { mount, View, windowSize } from "nsh";
+import { mount, signal, Text, View, windowSize } from "nsh";
 import { Button } from "../../src/components";
 import { ConversationTimeline } from "../../src/pages/chat/conversation-timeline";
 import { createHost, Host } from "../../src/services/host";
 
-// A group's system rows as the host writes them: English for its agents, the event in `data`.
+const PICTURE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+
+// A group's system rows as the host writes them: English for its agents, the event in `data`. A
+// channel's message is written as a `message` row whose author is `system`; one written with kind
+// `system` is read the same.
 let seq = 0;
-function system(text: string, data: Record<string, unknown>): MessageView {
+function system(
+  text: string,
+  data: Record<string, unknown>,
+  kind: MessageView["kind"] = "system",
+): MessageView {
   seq += 1;
   return {
     id: `system-${seq}`,
     conversationId: "group",
     seq,
-    kind: "system",
+    kind,
     author: "system",
     status: "done",
     revision: 1,
@@ -66,6 +75,69 @@ const rows: MessageView[] = [
     event: "checklist_archived",
   }),
   system(
+    '> telegram · account Home bot · from "Ada L" (id 42)\n\nfirst line\nsecond line',
+    {
+      channel: {
+        channelId: "channel-1",
+        platform: "telegram",
+        senderId: "42",
+        senderName: "Ada L",
+      },
+    },
+    "message",
+  ),
+  // The same sender again: the host is asked about them once. And a WeChat sender, whose name is
+  // their id, written into a text with no header of the host's.
+  system(
+    '> telegram · account Home bot · from "Ada L" (id 42)\n\nthird line (id 42)',
+    {
+      channel: {
+        channelId: "channel-1",
+        platform: "telegram",
+        senderId: "42",
+        senderName: "Ada L",
+      },
+    },
+    "message",
+  ),
+  system(
+    "no header here",
+    {
+      channel: {
+        channelId: "channel-2",
+        platform: "weixin",
+        senderId: "ann@im.wechat",
+        senderName: "ann@im.wechat",
+      },
+    },
+    "message",
+  ),
+  // A WeChat sender's header: the id stands as the name, once.
+  system(
+    "> weixin · account Home WeChat · from ann@im.wechat\n\nwith header",
+    {
+      channel: {
+        channelId: "channel-2",
+        platform: "weixin",
+        senderId: "ann@im.wechat",
+        senderName: "ann@im.wechat",
+      },
+    },
+    "message",
+  ),
+  // The same, written with kind `system`.
+  system(
+    '> telegram · account Home bot · from "Ada L" (id 42)\n\nwritten as a system row',
+    {
+      channel: {
+        channelId: "channel-1",
+        platform: "telegram",
+        senderId: "42",
+        senderName: "Ada L",
+      },
+    },
+  ),
+  system(
     'Captain proposed the group "Docs revamp". It is made when the user confirms it.',
     {
       event: "captain_proposal",
@@ -78,6 +150,15 @@ const rows: MessageView[] = [
 
 function Fixture() {
   const host = createHost();
+  const calls = signal<string[]>([]);
+  // The host has a picture for Telegram sender 42 only.
+  host.call = (async (_target: string, action: string, args: unknown) => {
+    calls.update((all) => [
+      ...all,
+      `channels.${action} ${JSON.stringify(args)}`,
+    ]);
+    return { image: PICTURE, name: null };
+  }) as typeof host.call;
   const agents = [
     { id: "ada", name: "Ada" },
     { id: "bob", name: "Bob" },
@@ -125,6 +206,11 @@ function Fixture() {
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
         <Button label="Rename Bob" onPress={() => state("Bea")} />
+        <View>
+          <Each of={calls()} key={(_, index) => index}>
+            {(call) => <Text>{call()}</Text>}
+          </Each>
+        </View>
         <ConversationTimeline
           title="Group"
           accessible
@@ -138,6 +224,8 @@ function Fixture() {
           hasMessages
           paging={false}
           phone={windowSize().width < 600}
+          // A tablet's width: not a phone, but the sides are not padded either.
+          compact={windowSize().width >= 600 && windowSize().width < 1000}
           onAccessLost={noop}
           onPageOlder={noop}
           onInsert={noop}

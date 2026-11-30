@@ -82,32 +82,56 @@ beforeAll(() => {
       if (searxStatus !== 200)
         return new Response("down", { status: searxStatus });
       const news = url.searchParams.get("categories") === "news";
-      const results = news
-        ? [
-            {
-              url: "https://news.example.org/today",
-              title: "Today's story",
-              content: "What happened",
-              publishedDate: "2026-10-28T10:00:00Z",
-            },
-          ]
-        : [
-            {
-              url: "https://bun.sh/",
-              title: "Bun",
-              content: "A fast JavaScript runtime",
-            },
-            {
-              url: "https://example.com/docs",
-              title: "Docs",
-              content: "Reference",
-            },
-            {
-              url: "https://example.org/blog",
-              title: "Blog",
-              content: "Posts",
-            },
-          ];
+      // What SearXNG's brave engine passes on since Brave cloaks its links: no host.
+      const cloaked = (n: number) => ({
+        url: `http:///go/v1/AaD_${n}`,
+        title: `Cloaked ${n}`,
+        content: "A result whose address only Brave knows",
+      });
+      const results =
+        url.searchParams.get("q") === "cloaked"
+          ? [
+              cloaked(1),
+              { url: "https://bun.sh/", title: "Bun", content: "Runtime" },
+              cloaked(2),
+              { url: "/relative", title: "Relative", content: "No scheme" },
+              {
+                url: "https://example.com/docs",
+                title: "Docs",
+                content: "Ref",
+              },
+              {
+                url: "https://example.org/blog",
+                title: "Blog",
+                content: "Posts",
+              },
+            ]
+          : news
+            ? [
+                {
+                  url: "https://news.example.org/today",
+                  title: "Today's story",
+                  content: "What happened",
+                  publishedDate: "2026-10-28T10:00:00Z",
+                },
+              ]
+            : [
+                {
+                  url: "https://bun.sh/",
+                  title: "Bun",
+                  content: "A fast JavaScript runtime",
+                },
+                {
+                  url: "https://example.com/docs",
+                  title: "Docs",
+                  content: "Reference",
+                },
+                {
+                  url: "https://example.org/blog",
+                  title: "Blog",
+                  content: "Posts",
+                },
+              ];
       return Response.json({ results, unresponsive_engines: [] });
     },
   });
@@ -334,6 +358,24 @@ describe("web_search", () => {
     expect(params.get("format")).toBe("json");
     expect(params.get("time_range")).toBe("week");
     expect(params.get("language")).toBe("en");
+  });
+
+  it("leaves out results with no address to open, and still lists as many as asked", async () => {
+    const { web, warnings } = makeWeb({ searxngUrl: searxUrl });
+    const search = toolsOf(web).get("web_search");
+    const { text, isError } = await run(search, {
+      query: "cloaked",
+      limit: 2,
+    });
+    expect(isError).toBe(false);
+    expect(text).toBe(
+      "1. Bun\n   https://bun.sh/\n   Runtime\n\n" +
+        "2. Docs\n   https://example.com/docs\n   Ref",
+    );
+    expect(warnings).toEqual([expect.stringContaining("/go/v1/")]);
+    // Said once, however many searches meet them.
+    await run(search, { query: "cloaked" });
+    expect(warnings).toHaveLength(1);
   });
 
   it("lists news on their own, and keeps to the domains asked for", async () => {

@@ -11,6 +11,7 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "build:all": "bun scripts/build.ts --all",
+    "build:release": "bun scripts/build.ts --all --assets",
     "typecheck": "bun check",
     "lint": "eslint --cache --cache-location node_modules/.cache/eslint .",
     "test": "bun --bun vitest --run --passWithNoTests",

@@ -10,6 +10,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
+  MessageView,
   PrivateNetworkConfig,
   RoutinesStatus,
 } from "@eta/client-contracts";
@@ -26,6 +27,10 @@ import type {
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { ChannelFile } from "./channels/adapter";
+import type { PromptIn } from "./channels/decisions";
+import type { ChannelFetch } from "./channels/service";
+import type { StoredTarget } from "./channels/store";
 import type { DiagnosticsStore } from "./diagnostics/store";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
@@ -38,6 +43,7 @@ import type { SessionHooks } from "./session-hooks";
 import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
+import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
@@ -45,6 +51,7 @@ import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
 import { acpPlugin } from "./acp/plugin";
 import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
+import { ensureHome } from "./agents/home";
 import { agentsPlugin } from "./agents/plugin";
 import { AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
@@ -66,6 +73,12 @@ import { CaptainService } from "./captain/service";
 import { CaptainStore } from "./captain/store";
 import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
+import { createDecisions } from "./channels/decisions";
+import { channelsPlugin } from "./channels/plugin";
+import { ChannelService } from "./channels/service";
+import { ChannelStore } from "./channels/store";
+import { createTelegramAdapter } from "./channels/telegram";
+import { createWeixinAdapter } from "./channels/weixin";
 import {
   AttachmentStore,
   createAttachmentRoutes,
@@ -77,6 +90,7 @@ import {
   RESTART_TEXT,
 } from "./conversations/engine";
 import { groupPolicy } from "./conversations/group-policy";
+import { createGroup, groupNamed } from "./conversations/groups";
 import { conversationsPlugin } from "./conversations/plugin";
 import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
@@ -152,7 +166,7 @@ import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
 import { workspaceChooser } from "./tasks/workspace";
 import { busyAgents } from "./upgrade/database";
-import { upgradePlugin, upgradeRoutes } from "./upgrade/plugin";
+import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { entryOf } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
@@ -207,6 +221,24 @@ export interface RssTuning {
   timer?: boolean | undefined;
   backoffBaseMs?: number | undefined;
   backoffMaxMs?: number | undefined;
+}
+
+/** Test-only overrides for the chat channels' HTTP transport and readers. */
+export interface ChannelsTuning {
+  fetch?: ChannelFetch | undefined;
+  /** Another server in place of Telegram's. */
+  apiBase?: string | undefined;
+  /** Deadlines of the WeChat reader: its long poll, and the first check of a token. */
+  weixin?: { longPollMs?: number | undefined; probeMs?: number | undefined };
+  /** The deadline of one request of a WeChat QR login. */
+  weixinLoginPollMs?: number | undefined;
+  allowPrivateNetwork?: boolean | undefined;
+  timeoutMs?: number | undefined;
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+  longPollSeconds?: number | undefined;
 }
 
 /** Test-only overrides for `WebhookTriggerProvider` inbound limits and clock. */
@@ -270,6 +302,8 @@ export interface Product {
   /** El Capitan's product service and its supervisor. */
   readonly captain: CaptainService;
   readonly captainSupervisor: CaptainSupervisor;
+  /** The chat channels; `tick()` runs one round of their readers. */
+  readonly channels: ChannelService;
   /** The routines' clock; `tick()` makes it look. */
   readonly scheduler: Scheduler;
   /** The routines: their rows and rules (`service.store`), trigger hub, and the runs Captain does. */
@@ -375,6 +409,8 @@ export function createProduct(options: {
   composio?: ComposioTuning | undefined;
   /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
   rss?: RssTuning | undefined;
+  /** Test tuning for the chat channels. */
+  channels?: ChannelsTuning | undefined;
   /** Test tuning for built-in inbound webhook triggers. */
   webhook?: WebhookTuning | undefined;
   /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
@@ -453,7 +489,11 @@ export function createProduct(options: {
   };
   // Routines are Captain's: a run is a new Captain session, and with Captain off nothing runs.
   // Captain and the engine are made further down; they are read from here when a run needs them.
-  const made: { captain?: CaptainService; engine?: Engine } = {};
+  const made: {
+    captain?: CaptainService;
+    engine?: Engine;
+    channels?: ChannelService;
+  } = {};
   const routineStatus = (): RoutinesStatus => {
     const identity = captainOn ? made.captain?.identity() : undefined;
     if (identity === undefined)
@@ -716,6 +756,9 @@ export function createProduct(options: {
     mcp?: McpService;
   } = {};
   const placeStore = new PlaceStore(db);
+  // A released host sends machines to its release for the daemon: the one the settings name.
+  const upgradeSettings = new SettingStore(db);
+  options.daemonBuilds?.follow(() => upstreamOf(upgradeSettings));
   const hub = new MachineHub({
     machines,
     changed: () => {
@@ -897,10 +940,192 @@ export function createProduct(options: {
   // Reading the web: pages and searches, for every session that has the tools.
   const web =
     options.web === undefined ? undefined : new Web({ ...options.web, warn });
+  // Where a channel that writes into this conversation is bound: Captain's own, or the group.
+  const channelTargetOf = (
+    conversationId: string | null,
+  ): StoredTarget | undefined => {
+    const conversation =
+      conversationId === null ? undefined : conversations.get(conversationId);
+    if (conversation === undefined) return undefined;
+    return conversation.kind === "captain"
+      ? { kind: "captain" }
+      : { kind: "group", id: conversation.id };
+  };
+  // The name of the agent that wrote a reply, as it is now when the words go out; with none, they go unnamed.
+  const speakerOf = (replyId: string): string | undefined => {
+    const agentId = timeline.get(replyId)?.agentId;
+    return (
+      (agentId == null ? undefined : agents.get(agentId)?.name.trim()) ||
+      undefined
+    );
+  };
+  // A reply that answers a message a channel wrote (its thread's root carries `data.channel`, which
+  // only the host writes) goes back to that message's sender. Anything else goes nowhere.
+  const channelOf = (run: {
+    replyId: string;
+    conversationId: string;
+  }):
+    | {
+        target: StoredTarget;
+        to: { channelId: string; senderId: string };
+        speaker: string | undefined;
+      }
+    | undefined => {
+    const reply = timeline.get(run.replyId);
+    const root =
+      reply?.rootMessageId == null
+        ? undefined
+        : timeline.get(reply.rootMessageId);
+    const mark = root?.author === "system" ? root.data.channel : undefined;
+    const target = channelTargetOf(run.conversationId);
+    if (typeof mark !== "object" || mark === null || target === undefined)
+      return undefined;
+    const { channelId, senderId } = mark as {
+      channelId?: unknown;
+      senderId?: unknown;
+    };
+    if (typeof channelId !== "string" || typeof senderId !== "string")
+      return undefined;
+    return {
+      target,
+      to: { channelId, senderId },
+      speaker: speakerOf(run.replyId),
+    };
+  };
+  // An agent's words go back to the sender they answer, and to every sender of the channels that
+  // mirror this conversation (the sender they answer has them already, and is skipped there).
+  const sayToChannels = async (run: {
+    replyId: string;
+    conversationId: string;
+    said: string;
+  }): Promise<void> => {
+    const channels = made.channels;
+    if (channels === undefined) return;
+    const block = `${run.replyId}:text`;
+    const via = channelOf(run);
+    if (via !== undefined)
+      await channels.reply(via.target, via.to, run.said, via.speaker, block);
+    const target = channelTargetOf(run.conversationId);
+    if (target !== undefined)
+      await channels.mirrorText(
+        target,
+        block,
+        run.said,
+        speakerOf(run.replyId),
+      );
+  };
+  // A file an agent sent: to the sender its words would go to; and to every sender of the channels
+  // that mirror this conversation, which also makes up for a send to that sender that did not work.
+  const channelFile = async (run: {
+    replyId: string;
+    conversationId: string;
+    messageId: string;
+    file: ChannelFile;
+    caption: string;
+  }): Promise<string> => {
+    const channels = made.channels;
+    const block = `${run.messageId}:file`;
+    const via = channelOf(run);
+    let said =
+      "Not sent to a chat app: this turn was not started by a message from one.";
+    if (via !== undefined && channels !== undefined) {
+      const outcome = await channels.sendFile(
+        via.target,
+        via.to,
+        run.file,
+        run.caption,
+        via.speaker,
+        block,
+      );
+      said = outcome.sent
+        ? `Also sent to the sender's direct chat on ${outcome.via}.`
+        : `Not sent to the chat app: ${outcome.reason}.`;
+    }
+    const target = channelTargetOf(run.conversationId);
+    const mirrored =
+      channels === undefined || target === undefined
+        ? 0
+        : await channels.mirrorFile(
+            target,
+            block,
+            run.file,
+            run.caption,
+            speakerOf(run.replyId),
+          );
+    return mirrored === 0
+      ? said
+      : `${said} Mirrored to ${mirrored} chat account${mirrored === 1 ? "" : "s"}.`;
+  };
+  // What a person wrote goes to every sender of the channels that mirror this conversation: the
+  // words, then each file. A person is the user in eta (author "user") or a sender of a channel (a
+  // "system" row with `data.channel`, which only the host writes); a channel's own sender is not
+  // sent it back. Other rows (cards, Captain's, reviews) are not. A held message gets here when a
+  // lane takes it, not when it is written.
+  const userSaid = async (message: MessageView): Promise<void> => {
+    const channels = made.channels;
+    const target = channelTargetOf(message.conversationId);
+    if (channels === undefined || target === undefined) return;
+    const mark = message.author === "system" ? message.data.channel : undefined;
+    const via =
+      typeof mark === "object" && mark !== null
+        ? (mark as {
+            channelId?: unknown;
+            platform?: unknown;
+            senderName?: unknown;
+          })
+        : undefined;
+    const from =
+      message.author === "user"
+        ? ({ eta: true } as const)
+        : typeof via?.channelId === "string" &&
+            typeof via.platform === "string" &&
+            typeof via.senderName === "string"
+          ? {
+              channelId: via.channelId,
+              platform: via.platform,
+              name: via.senderName,
+            }
+          : undefined;
+    if (from === undefined) return;
+    // A channel's text starts with the host's header line and an empty line; the words follow.
+    const body =
+      "eta" in from
+        ? message.text
+        : message.text.slice(
+            message.text.includes("\n\n")
+              ? message.text.indexOf("\n\n") + 2
+              : 0,
+          );
+    const files = attachments.carried(message.data).map((record) => {
+      // Read once, however many senders it goes to; a file that is gone fails each of them alike.
+      let bytes: Promise<ChannelFile> | undefined;
+      return {
+        name: record.name,
+        load: () =>
+          (bytes ??= readFile(attachments.pathOf(record)).then((data) => ({
+            name: record.name,
+            contentType: record.contentType,
+            bytes: new Uint8Array(data),
+          }))),
+      };
+    });
+    await channels.mirrorUser(target, message.id, from, body, files);
+  };
+  // The sender of a channel message sees "typing" from when its reply starts until it ends, whatever way.
+  const typing = new Map<string, () => void>();
   const runHooks = combineRunHooks([
     {
+      started: (run) => {
+        const via = channelOf(run);
+        if (via === undefined || made.channels === undefined) return;
+        typing.set(run.replyId, made.channels.typing(via.target, via.to));
+      },
       afterRun: (run) => {
-        if (run.status === "done") made.captain?.replyEnded(run.replyId);
+        typing.get(run.replyId)?.();
+        typing.delete(run.replyId);
+        if (run.status !== "done") return;
+        made.captain?.replyEnded(run.replyId);
+        return sayToChannels(run);
       },
     },
   ]);
@@ -926,6 +1151,8 @@ export function createProduct(options: {
         captainStore.latestPrompt("global", "base")?.version ?? 0
       }`,
     runHooks,
+    channelFile,
+    messaged: userSaid,
   });
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.
@@ -998,6 +1225,7 @@ export function createProduct(options: {
       }
     },
     routines: routineService,
+    channels: () => made.channels,
   });
   made.captain = captain;
   made.engine = engine;
@@ -1019,6 +1247,120 @@ export function createProduct(options: {
     changed: () => wire?.pushNow("captain"),
   });
   later.captainSupervisor = captainSupervisor;
+  // Chat channels: direct messages from people on a channel's list, written into a conversation
+  // as rows of the system (never of the user) that say where they came from.
+  const answerCaptainInbox: Parameters<
+    typeof captainSessionTools
+  >[0]["answerInbox"] = async (interactionId, response) =>
+    await inbox.answerWith(
+      interactionId,
+      response,
+      async (sessionId, questionId, value) => {
+        const machine = router.machineOf(sessionId);
+        if (machine !== undefined) {
+          const result = (await router.forward("answer", {
+            session: sessionId,
+            questionId,
+            response: value,
+          })) as { answered?: unknown } | undefined;
+          return result?.answered === true;
+        }
+        const managed = await running?.sessions.session(sessionId);
+        return managed?.session.ask?.answer(questionId, value) === true;
+      },
+    );
+
+  const channelDecisions = createDecisions({
+    board,
+    timeline,
+    inbox,
+    proposals: {
+      pending: (conversationId) => captain.pendingProposals(conversationId),
+      decide: async (operationId, decision) =>
+        await captain.decideOperation(operationId, decision),
+    },
+    agentName: (agentId) => agents.get(agentId)?.name,
+    answer: async (interactionId, response) =>
+      await answerCaptainInbox(interactionId, response),
+  });
+  const channels = new ChannelService({
+    store: new ChannelStore(db, secretKey, options.channels?.now ?? now),
+    adapters: [
+      createTelegramAdapter({
+        longPollSeconds: options.channels?.longPollSeconds,
+        apiBase: options.channels?.apiBase,
+      }),
+      createWeixinAdapter(options.channels?.weixin),
+    ],
+    group: (id) => {
+      const conversation = conversations.get(id);
+      return conversation === undefined || conversation.kind !== "group"
+        ? undefined
+        : { name: conversation.name, usable: !conversation.archived };
+    },
+    captain: async () =>
+      captainOn ? (await captain.conversation()).conversationId : undefined,
+    // The group of a channel nobody gave a target: Captain alone, in Captain's own project, which
+    // always exists. With Captain the only member it is the steward, so what is written there wakes it.
+    makeGroup: async ({ name, goal }) => {
+      if (!captainOn)
+        throw new Error(
+          "Captain is off, so a group for the channel cannot be made; choose a group",
+        );
+      const { agent } = await captain.conversation();
+      const project = ensureHome({ dataDir, machines, projects }, agent);
+      if (groupNamed(conversations, project.id, name) !== undefined)
+        throw new Error(
+          `a group named "${name}" already exists; choose it as the target, or give the channel another name`,
+        );
+      const group = createGroup(
+        { agents, machines, projects, conversations },
+        { projectId: project.id, agentIds: [agent.id], name, goal },
+      );
+      created(group.id);
+      changed([group.id]);
+      return group.id;
+    },
+    members: (groupId) =>
+      conversations.participants(groupId).flatMap((participant) => {
+        const agent = agents.get(participant.agentId);
+        return agent === undefined ? [] : [{ id: agent.id, name: agent.name }];
+      }),
+    deliver: async (input) => {
+      const files: string[] = [];
+      for (const image of input.images)
+        files.push(
+          (
+            await attachments.save(
+              { conversationId: input.conversationId },
+              image,
+            )
+          ).id,
+        );
+      await engine.send({
+        conversationId: input.conversationId,
+        text: input.text,
+        author: "system",
+        data: input.data,
+        mentions: input.mentions,
+        mode: "queue",
+        clientId: input.clientId,
+        attachments: files,
+      });
+    },
+    decisions: channelDecisions,
+    changed: () => wire?.pushNow("channels"),
+    warn,
+    now: options.channels?.now ?? now,
+    timer: options.channels?.timer ?? options.routines?.timer ?? true,
+    fetch: options.channels?.fetch,
+    allowPrivateNetwork: options.channels?.allowPrivateNetwork,
+    timeoutMs: options.channels?.timeoutMs,
+    backoffBaseMs: options.channels?.backoffBaseMs,
+    backoffMaxMs: options.channels?.backoffMaxMs,
+    weixinLoginPollMs: options.channels?.weixinLoginPollMs,
+  });
+  made.channels = channels;
   captainChangeObserver = () => {
     captainSupervisor.requestTick();
     triggerHub.captainChanged();
@@ -1145,27 +1487,6 @@ export function createProduct(options: {
   const artifactRoutes = createArtifactRoutes(artifacts);
   const attachmentRoutes = createAttachmentRoutes(attachments);
 
-  const answerCaptainInbox: Parameters<
-    typeof captainSessionTools
-  >[0]["answerInbox"] = async (interactionId, response) =>
-    await inbox.answerWith(
-      interactionId,
-      response,
-      async (sessionId, questionId, value) => {
-        const machine = router.machineOf(sessionId);
-        if (machine !== undefined) {
-          const result = (await router.forward("answer", {
-            session: sessionId,
-            questionId,
-            response: value,
-          })) as { answered?: unknown } | undefined;
-          return result?.answered === true;
-        }
-        const managed = await running?.sessions.session(sessionId);
-        return managed?.session.ask?.answer(questionId, value) === true;
-      },
-    );
-
   const taskAsks = new TaskAsks({
     tasks: taskRows,
     runs: runRows,
@@ -1184,6 +1505,33 @@ export function createProduct(options: {
     timeoutMs: options.tasks?.askTimeoutMs,
   });
   inbox.onOpened((interaction) => taskAsks.opened(interaction));
+  // What waits on a person is offered, with buttons, to the channels that write into its conversation.
+  const announceToChannels = (
+    conversationId: string | null,
+    prompt: PromptIn,
+  ) => {
+    const target = channelTargetOf(conversationId);
+    if (target !== undefined) void channels.announce(target, prompt);
+  };
+  board.onDrafted((draft) =>
+    announceToChannels(
+      draft.conversationId,
+      channelDecisions.draftPrompt(draft),
+    ),
+  );
+  inbox.onOpened((interaction) =>
+    announceToChannels(
+      interaction.conversationId,
+      channelDecisions.questionPrompt(interaction),
+    ),
+  );
+  // What Captain proposes waits on the person too: it goes where the conversation it came from is bound.
+  captain.proposals.onProposed((proposed) =>
+    announceToChannels(
+      proposed.originConversationId,
+      channelDecisions.proposalPrompt(proposed.operation),
+    ),
+  );
 
   // Each feature that adds tools, tool middleware or a question observer to sessions is one entry
   // here; the order is the order its tools and middleware are installed in.
@@ -1315,6 +1663,7 @@ export function createProduct(options: {
     hub,
     captain,
     captainSupervisor,
+    channels,
     scheduler,
     routines: {
       store: routines,
@@ -1342,6 +1691,7 @@ export function createProduct(options: {
       web?.setPrivateNetwork(privateNetwork);
       rssTriggers.setPrivateNetwork(privateNetwork);
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
+      channels.setPrivateNetwork(privateNetwork);
     },
     close: async () => {
       await exporter.close();
@@ -1349,6 +1699,7 @@ export function createProduct(options: {
       archiver.stop();
       draftExpirer.stop();
       captainSupervisor.stop();
+      await channels.stop();
       await triggerHub.stop();
       taskSteps.stop();
       await taskRunner.detach();
@@ -1384,6 +1735,7 @@ export function createProduct(options: {
         "conversations",
         ...(captainOn ? ["captain"] : []),
         "routines",
+        "channels",
         "tasks",
         "artifacts",
         "inbox",
@@ -1714,6 +2066,10 @@ export function createProduct(options: {
           },
           applied("routines"),
         ),
+      );
+      server.mount(
+        "channels",
+        channelsPlugin({ service: channels }, applied("channels")),
       );
       server.mount(
         "tasks",

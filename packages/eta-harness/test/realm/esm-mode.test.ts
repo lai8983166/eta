@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import hostOs, { tmpdir } from "node:os";
 
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -189,6 +190,22 @@ describe("realm", () => {
 });
 
 describe("modules", () => {
+  it("imports a file URL whose path contains spaces", async () => {
+    const dir = join(root, "module files");
+    await mkdir(dir, { recursive: true });
+    const modulePath = join(dir, "answer.js");
+    await writeFile(modulePath, "export default 42;");
+    const realm = new Realm({
+      name: "test",
+      mounts: (r) => mountModules(r, { root }),
+    });
+    const result = await realm.evaluate(
+      `import answer from ${JSON.stringify(pathToFileURL(modulePath).href)}; export default answer;`,
+      { identifier: join(root, "probe.js") },
+    );
+    expect(result.value).toBe(42);
+  });
+
   it("a relative import shares the realm and its globals", async () => {
     await mkdir(join(root, "lib"), { recursive: true });
     await writeFile(

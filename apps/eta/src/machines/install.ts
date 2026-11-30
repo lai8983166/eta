@@ -5,7 +5,9 @@
  * SSH on a tailnet node; whatever keys and config the user already has):
  *
  * 1. ask the computer what it is (`uname`) and where its home is;
- * 2. send it the daemon build this primary carries for that platform, as `~/.eta/bin/eta-daemon`;
+ * 2. get the daemon build for that platform onto it, as `~/.eta/bin/eta-daemon`: a released host
+ *    has the computer download the file of its release and check it, as the install script does
+ *    (`install-script.ts`), and a host with the builds on its own disk sends its file over;
  * 3. register it with a fresh install code (`setup --no-wait`);
  * 4. install it as the user's service (`install-service`), and on Linux ask for the user's services
  *    to outlive the SSH session (`loginctl enable-linger`; a refusal is not a failure).
@@ -22,6 +24,7 @@ import type { DaemonBuild, DaemonBuilds } from "./builds";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { FETCH_DAEMON, quote } from "./install-script";
 
 /** Runs a script on a host over SSH, with optional input, and gives what it printed. */
 export type SshRunner = (
@@ -108,9 +111,6 @@ export function platformOf(
   return os === undefined || arch === undefined ? undefined : `${os}-${arch}`;
 }
 
-/** Quoted for a POSIX shell. */
-const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
-
 const BIN = '"$HOME/.eta/bin/eta-daemon"';
 
 export interface InstallInput {
@@ -173,16 +173,20 @@ export async function installDaemon(
     );
   const build = deps.builds.get(platform);
   if (build === undefined)
-    throw new InstallError(
-      `this primary carries no daemon build for ${platform}; build them with \`bun run --cwd apps/daemon build:all\``,
-    );
+    throw new InstallError(deps.builds.missing(platform));
 
   deps.onStep?.("send");
-  await step(
-    "Sending the daemon",
-    `mkdir -p "$HOME/.eta/bin" && cat > ${BIN}.part && chmod 755 ${BIN}.part && mv -f ${BIN}.part ${BIN}`,
-    Bun.file(await build.path()),
-  );
+  if (build.asset === undefined)
+    await step(
+      "Sending the daemon",
+      `mkdir -p "$HOME/.eta/bin" && cat > ${BIN}.part && chmod 755 ${BIN}.part && mv -f ${BIN}.part ${BIN}`,
+      Bun.file(await build.path()),
+    );
+  else
+    await step(
+      "Downloading the daemon",
+      `set -eu\nurl=${quote(build.asset.url)}\nsha256=${quote(build.asset.sha256)}\npacked=gzip\n${FETCH_DAEMON}`,
+    );
   deps.onStep?.("register");
   await step(
     "Registering it",

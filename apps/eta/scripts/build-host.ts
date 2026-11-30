@@ -8,12 +8,22 @@
  * `apps/eta/src/resources.ts` is how the host finds them:
  *
  *   migrations/     apps/eta/src/migrations
- *   web/            apps/client/dist/Eta, the page (built first: `bun run --cwd apps/client package:web`), and
- *                   THIRD_PARTY_NOTICES.md, written here next to it
- *   cpa/            CLIProxyAPI for this platform, and `cpa-launcher` next to it
- *   daemon/         eta-daemon for every platform, compressed, with its manifest
+ *   web/            apps/client/dist/Eta, the page (built first: `bun run --cwd apps/client package:web`)
+ *                   without its `.gz` copies, and THIRD_PARTY_NOTICES.md, written here next to it
+ *   cpa/            CLIProxyAPI for this platform, and `cpa-launcher` next to it, both compressed
+ *   daemon/         the manifest of the eta-daemon builds made with it: the version, and each
+ *                   platform's file, hash and size
  *
- * The host is the same build as the daemons it carries: it takes their version from their manifest
+ * and the worker threads' modules, each an entry of the compile beside the host's.
+ *
+ * The daemons themselves are not in the file (`apps/eta/src/machines/builds.ts`). A release builds
+ * them once and publishes each beside the host, and its hosts are built with `ETA_DAEMON_DIST`
+ * naming the directory that has their manifest (`apps/daemon/scripts/build.ts --all --assets`): a
+ * machine then downloads its daemon from the release. Without it this is a host no release knows,
+ * so the daemons are built here and laid out in `daemon/` beside the executable, which is where
+ * such a host serves them from.
+ *
+ * The host is the same build as its daemons: it takes their version from their manifest
  * (`ETA_DAEMON_VERSION`, or what `apps/daemon/scripts/build.ts` makes of the commit) and the commit
  * from git, by `--define` (`apps/eta/src/version.ts`). `ETA_HOST_UPSTREAM` is the repository the
  * build takes its upgrades from (`apps/eta/src/upgrade/upstream.ts`): `release.yml` names its own,
@@ -23,6 +33,7 @@
  * install has one, and the compiled host is handed its binary by path instead.
  */
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -62,11 +73,31 @@ writeFileSync(join(web, "THIRD_PARTY_NOTICES.md"), thirdPartyNotices(root));
 
 // The daemon for every platform it runs on: what this host keeps its machines at and installs new
 // ones from (`apps/eta/src/machines/builds.ts`).
-await $`${bunExecutable()} run --cwd ${join(root, "apps", "daemon")} build:all`;
-const daemons = join(root, "apps", "daemon", "out", "dist");
-const { version } = JSON.parse(
+const released = process.env.ETA_DAEMON_DIST?.trim();
+const daemons = released
+  ? resolve(root, released)
+  : join(root, "apps", "daemon", "out", "dist");
+if (!released) await $`bun run --cwd ${join(root, "apps", "daemon")} build:all`;
+const { version, builds } = JSON.parse(
   readFileSync(join(daemons, "manifest.json"), "utf8"),
-) as { version: string };
+) as { version: string; builds: Record<string, { asset?: unknown }> };
+if (released) {
+  // A host that sends machines to a release has to be able to name every file in it.
+  const bare = Object.entries(builds)
+    .filter(([, build]) => build.asset === undefined)
+    .map(([platform]) => platform);
+  const wanted = process.env.ETA_DAEMON_VERSION?.trim();
+  if (bare.length > 0 || (wanted && wanted !== version)) {
+    console.error(
+      bare.length > 0
+        ? `${daemons}/manifest.json names no release file for ${bare.join(", ")}: build the daemons with --assets`
+        : `${daemons} holds the daemons of ${version}, not of ${wanted}`,
+    );
+    process.exit(1);
+  }
+} else {
+  cpSync(daemons, join(out, "daemon"), { recursive: true });
+}
 const commit = (
   await $`git rev-parse --short=12 HEAD`.cwd(root).quiet().nothrow()
 ).stdout
@@ -80,10 +111,10 @@ const server = (await import(Bun.resolveSync("@cpajs/cpa/server", app))) as {
 const cpa = server.resolveBinary().path;
 const launcher = join(dirname(cpa), "cpa-launcher");
 
-const entry = await writeEmbedded({
+const entries = await writeEmbedded({
   out: join(app, "out", "embed"),
   web,
-  daemons,
+  daemonManifest: join(daemons, "manifest.json"),
   cpa: existsSync(launcher) ? [cpa, launcher] : [cpa],
 });
 
@@ -105,6 +136,10 @@ const defines = [
     : []),
 ].flatMap((define) => ["--define", define]);
 const outfile = process.platform === "win32" ? "eta-host.exe" : "eta-host";
-await $`${bunExecutable()} build --compile --target=bun ${defines} ${externals} ${entry} --outfile ${join(out, outfile)}`;
+// Minified whole: the host's own code is 28 MB as written and 16 MB like this. Whitespace and
+// syntax alone leave 4.8 MB of that on the table, which is why identifiers go too. An error still
+// says what it is, and where by line and column of this build's bundle, but a frame reads
+// `at CVo (/$bunfs/root/eta-host:6468:22479)` where it read `at startHost`.
+await $`${bunExecutable()} build --compile --minify --target=bun ${defines} ${externals} ${entries} --outfile ${join(out, outfile)}`;
 
 console.log(`built the host ${version} in ${out}`);

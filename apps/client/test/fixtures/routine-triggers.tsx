@@ -647,7 +647,6 @@ const initialRoutines: RoutineSummary[] = [
       config: {
         url: "https://example.com/pricing",
         selector: ".plan-price",
-        method: "GET",
       },
       instanceId: "web-monitor:r-web-monitor",
       mode: "poll",

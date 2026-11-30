@@ -20,9 +20,13 @@
 # (platforms: linux, macos, windows or all; macOS and Windows cost ten and two times as much). Its
 # runs are listed apart from the pull request's checks: `gh run list --workflow upgrade-cross.yml`.
 #
+# Before the upgrades it checks one thing more that only a compiled host can show: that the build
+# reads a web page (`apps/eta/scripts/check-web-fetch.ts`), through the extraction worker it has
+# to carry inside it.
+#
 # It runs unconditionally via workflow_dispatch or workflow_call (Nightly), and on pull_request /
 # push to main only when a changed file matches `trigger_pattern` (host upgrade, service, daemon
-# swap, and update-UI files).
+# swap, update-UI files, and what the compiled host's web reading depends on).
 name: Host upgrade E2E
 
 on:
@@ -33,7 +37,7 @@ on:
   workflow_call:
 
 env:
-  trigger_pattern: ^(\.github/(workflows/host-upgrade-e2e\.yml|actions/setup-nsh/)|apps/daemon/src/(service|swap|windows-)|apps/eta/src/(stop\.ts|upgrade/)|apps/client/src/(pages/settings/updates/|pages/connection/host-restart|services/upgrade-watch|i18n/messages/updates)|scripts/(nsh-client|upgrade-e2e/))
+  trigger_pattern: ^(\.github/(workflows/host-upgrade-e2e\.yml|actions/setup-nsh/)|apps/daemon/src/(service|swap|windows-)|apps/eta/src/(stop\.ts|upgrade/)|apps/client/src/(pages/settings/updates/|pages/connection/host-restart|services/upgrade-watch|i18n/messages/updates)|apps/eta/scripts/(build-host|embed|check-web-fetch)\.ts|apps/eta/src/(resources\.ts|web/)|scripts/(nsh-client|upgrade-e2e/))
 
 # A newer push to the same pull request, or a newer merge to main, makes the older run's answer
 # moot, and its macOS and Windows legs take over ten minutes. Runs started by hand or Nightly
@@ -157,6 +161,9 @@ jobs:
         with:
           path: e2e-builds
           key: ${{ steps.builds.outputs.cache-primary-key }}
+
+      - name: A build reads a web page
+        run: bun run --cwd apps/eta check:web-fetch "$BUILDS/0.9.0/eta-host-${{ matrix.platform }}${{ runner.os == 'Windows' && '.exe' || '' }}"
 
       # Bound GitHub Actions cache bloat by deleting superseded build caches for this ref/platform.
       - name: Prune older host-upgrade-e2e caches

@@ -4,8 +4,9 @@
  *   bun run host:install -- [host flags]     e.g. -- --host tailscale --port 8790
  *
  * 1. builds the page (`apps/client`) and builds the host the way a release ships it
- *    (`apps/eta/scripts/build-host.ts`: one executable with its migrations, page,
- *    CLIProxyAPI, and the daemon for every platform inside);
+ *    (`apps/eta/scripts/build-host.ts`: one executable with its migrations, page and
+ *    CLIProxyAPI inside, and beside it `daemon/`, the daemon for every platform: no release has
+ *    this build's, so the host hands them to its machines itself);
  * 2. puts it in `~/.local/share/eta/host` (the old directory is swapped out whole, so nothing an
  *    older install laid out there stays behind, and a running host keeps the file it started
  *    from until it restarts);
@@ -13,7 +14,7 @@
  *    restarts it on the new files.
  *
  * The data stays where it always is, `~/.eta`; this only places the program. The daemons the host
- * keeps are replaced with the build it now carries the next time they connect.
+ * keeps are replaced with the build beside it the next time they connect.
  */
 import { cpSync, existsSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";

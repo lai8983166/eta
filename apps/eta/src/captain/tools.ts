@@ -1340,15 +1340,28 @@ export function captainSessionTools(
     const post = defineTool({
       name: "post_in_group",
       description:
-        "Post a plain message in a group conversation, as Captain, without waking anyone: no agent is named and no reply is started. Use it to share something (a routine's result the brief says to send there, a notice). To get work done, use dispatch_task (to create a tracked task) or assign_in_group (to wake members in chat) instead. Only groups; not your own conversation with the user.",
+        "Post a plain message in a group conversation as Captain, waking no one. Use it to share a result or a notice. To get work done, use dispatch_task or assign_in_group instead. " +
+        "To also send it to one chat-app account (Telegram, WeChat), for something the user should hear about, give channelId (a channel's id or name) or senderId (an account's id or name); without either, nothing goes to a chat app. A channel with one account needs only channelId. An id or name that matches nothing or more than one fails and lists the candidates to retry with. A channel bound to a group needs that group as conversationId. A channel bound to your own conversation with the user takes none, and the message is only sent, not written anywhere.",
       parameters: Type.Object({
-        conversationId: Type.String(),
+        conversationId: Type.Optional(Type.String()),
         text: Type.String({ minLength: 1 }),
+        channelId: Type.Optional(Type.String({ minLength: 1 })),
+        senderId: Type.Optional(Type.String({ minLength: 1 })),
       }),
       execute: async (args) => {
         try {
           const result = await deps.service.post(args);
-          return text(`Posted (message ${result.messageId}).`, result);
+          if (result.messageId === null)
+            return text(
+              `Sent to the account's direct chat on ${result.via}. It was not written into any conversation.`,
+              result,
+            );
+          return text(
+            result.via === undefined
+              ? `Posted (message ${result.messageId}).`
+              : `Posted (message ${result.messageId}) and sent to the account's direct chat on ${result.via}.`,
+            result,
+          );
         } catch (error) {
           return toolError(
             error instanceof Error ? error.message : String(error),

@@ -1,10 +1,9 @@
 /**
  * The host's own files, from the checkout and from a table: `resource()` in both modes, unpacking
- * to `<dataDir>/unpacked`, and the daemon builds a compiled host carries. A table's paths are
- * plain files here; `embed.test.ts` compiles a real executable.
+ * to `<dataDir>/unpacked`, and the daemon builds in a directory (`released-builds.test.ts` has a
+ * released host's). A table's paths are plain files here; `embed.test.ts` compiles a real
+ * executable.
  */
-import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -16,7 +15,7 @@ import {
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildsIn, defaultBuilds } from "../src/machines/builds";
+import { buildsIn } from "../src/machines/builds";
 import {
   embeddedFiles,
   embedResources,
@@ -26,8 +25,6 @@ import {
 } from "../src/resources";
 import { tempDir } from "./support/host";
 
-const sha256 = (bytes: Uint8Array | string): string =>
-  createHash("sha256").update(bytes).digest("hex");
 const mode = (path: string): number => statSync(path).mode & 0o777;
 
 afterEach(() => {
@@ -150,67 +147,6 @@ describe("unpack", () => {
       unpack(dataDir, "tool/run", { size: 18, sha256: "0".repeat(64) }),
     ).rejects.toThrow(/unpacked to/);
     expect(readdirSync(join(target, ".."))).toEqual([]);
-  });
-});
-
-describe("the daemon builds a compiled host carries", () => {
-  const PLATFORM = "linux-x64";
-  const BUILD = `#!/bin/sh\necho v2\n${"# padding\n".repeat(500)}`;
-
-  /** The table a compiled host has: a compressed build and the manifest of the plain one. */
-  async function carried(
-    manifest = { sha256: sha256(BUILD), size: BUILD.length },
-  ) {
-    const dir = await tempDir("eta-carried-");
-    const dataDir = await tempDir("eta-data-");
-    writeFileSync(
-      join(dir, "build-1234.zst"),
-      Bun.zstdCompressSync(Buffer.from(BUILD)),
-    );
-    writeFileSync(
-      join(dir, "manifest-5678.json"),
-      JSON.stringify({
-        version: "v2",
-        builds: { [PLATFORM]: { file: `eta-daemon-${PLATFORM}`, ...manifest } },
-      }),
-    );
-    embedResources({
-      files: {
-        "daemon/manifest.json": join(dir, "manifest-5678.json"),
-        [`daemon/eta-daemon-${PLATFORM}.zst`]: join(dir, "build-1234.zst"),
-      },
-      digests: { daemon: "bbbb" },
-    });
-    return defaultBuilds(dataDir);
-  }
-
-  it("says what it carries without unpacking anything", async () => {
-    const builds = await carried();
-    expect(builds.version()).toBe("v2");
-    const build = builds.get(PLATFORM);
-    expect(build?.sha256).toBe(sha256(BUILD));
-    expect(build?.size).toBe(BUILD.length);
-    expect(builds.get("darwin-arm64")).toBeUndefined();
-  });
-
-  it("unpacks a build on demand to the bytes the manifest describes", async () => {
-    const build = (await carried()).get(PLATFORM);
-    const path = await build?.path();
-    expect(path).toMatch(/unpacked[\\/]daemon-bbbb[\\/]eta-daemon-linux-x64$/);
-    const bytes = readFileSync(path as string);
-    expect(sha256(bytes)).toBe(build?.sha256);
-    expect(bytes.length).toBe(build?.size);
-    if (process.platform !== "win32") expect(mode(path as string)).toBe(0o755);
-    expect(readdirSync(join(path as string, ".."))).toEqual([
-      "eta-daemon-linux-x64",
-    ]);
-  });
-
-  it("does not hand out a build the manifest does not describe", async () => {
-    const build = (
-      await carried({ sha256: "0".repeat(64), size: BUILD.length })
-    ).get(PLATFORM);
-    await expect(build?.path()).rejects.toThrow(/unpacked to/);
   });
 });
 

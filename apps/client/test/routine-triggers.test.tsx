@@ -515,6 +515,67 @@ test("Webhook channel auto-folds single source/trigger and detail panel supports
   expect(app.shows("text:WebhookAction:rotate:r-created")).toBe(true);
 });
 
+test("Web Monitor editor preserves omitted defaults on unrelated edits", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 1280,
+    height: 860,
+    locale: "en-US",
+  });
+  const lastUpdate = () => {
+    const line = app.texts().find((text) => text.startsWith("Update:")) ?? "";
+    return JSON.parse(line.slice("Update:".length)) as {
+      trigger: { config: Record<string, unknown> };
+    };
+  };
+
+  await app.waitFor("label:Pricing Page Watch");
+  await app.press("label:Pricing Page Watch");
+  await app.press("label:Routine actions");
+  await app.press("label:Edit");
+  await app.waitFor("label:URL");
+  await app.clear("label:Name");
+  await app.type("label:Name", "Pricing Page Watch Renamed");
+  await app.press("label:Save");
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .some(
+        (text) =>
+          text.startsWith("Update:") &&
+          text.includes("Pricing Page Watch Renamed"),
+      ),
+  );
+
+  // The control displays GET, but a name-only save keeps the persisted omission.
+  expect(lastUpdate().trigger.config).toEqual({
+    url: "https://example.com/pricing",
+    selector: ".plan-price",
+  });
+
+  // A real config edit retains the existing full-payload behavior, including defaults.
+  await app.press("label:Routine actions");
+  await app.press("label:Edit");
+  await app.waitFor("label:URL");
+  await app.clear("label:URL");
+  await app.type("label:URL", "https://example.com/changed");
+  await app.press("label:Save");
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .some(
+        (text) =>
+          text.startsWith("Update:") &&
+          text.includes("https://example.com/changed"),
+      ),
+  );
+  expect(lastUpdate().trigger.config).toEqual({
+    url: "https://example.com/changed",
+    selector: ".plan-price",
+    method: "GET",
+  });
+});
+
 test("Web Monitor channel auto-folds selects, validates selector vs jsonPath conflict, and renders lastCheckedAt/lastEventAt/lastError", async () => {
   const app = await open(fixture, {
     platform: "macos",
@@ -933,6 +994,9 @@ test("eta-events fields show in Chinese while group, creator and assignee option
   await app.waitFor("label:Forge");
   expect(app.shows("label:Ada")).toBe(true);
   await app.press("label:Ada");
+  // A closed menu stays on screen through its exit (in real time), and the creator menu's Forge
+  // would answer the assignee menu's wait and make its press ambiguous: wait until it is gone.
+  await app.waitUntil(() => !app.shows("label:Forge"));
 
   await app.press("label:执行者");
   await app.waitFor("label:Forge");

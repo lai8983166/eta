@@ -143,6 +143,43 @@ describe("a proposal", () => {
     });
   });
 
+  it("tells a listener where it was made, and one that throws does not undo it", async () => {
+    const { kind } = thingKind();
+    const h = harness();
+    const warned: string[] = [];
+    const proposals = new CaptainProposals(
+      { ...h.deps, warn: (message: string) => warned.push(message) },
+      [kind],
+    );
+    const heard: { kind: string; origin: string; name: unknown }[] = [];
+    proposals.onProposed(() => {
+      throw new Error("the listener broke");
+    });
+    const stop = proposals.onProposed((proposed) =>
+      heard.push({
+        kind: proposed.kind,
+        origin: proposed.originConversationId,
+        name: proposed.operation.payload.name,
+      }),
+    );
+    const { operation } = await proposals.propose(
+      kind,
+      { name: "Widget" },
+      "origin",
+    );
+    expect(heard).toEqual([
+      { kind: "create_thing", origin: "origin", name: "Widget" },
+    ]);
+    expect(operation.status).toBe("pending");
+    expect(h.rows).toHaveLength(1);
+    expect(warned).toEqual([
+      "[eta] a listener of the thing proposal failed: the listener broke",
+    ]);
+    stop();
+    await proposals.propose(kind, { name: "Gadget" }, "origin");
+    expect(heard).toHaveLength(1);
+  });
+
   it("is checked again when it is confirmed, and made from what that check says", async () => {
     const { kind, made, state } = thingKind();
     const h = harness();

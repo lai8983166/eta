@@ -38,6 +38,13 @@ export interface Embedded {
   files: Readonly<Record<string, string>>;
   /** For each directory that gets unpacked, a hash of what is in it. */
   digests: Readonly<Record<string, string>>;
+  /**
+   * The worker modules compiled in as entries of their own, by name, as URLs a `Worker` takes
+   * (`embed.ts`'s `WORKERS`). Absent in a table that carries none.
+   */
+  workers?: Readonly<Record<string, string>>;
+  /** For each file embedded compressed (`.zst`), what it unpacks to. */
+  unpacked?: Readonly<Record<string, { size: number; sha256: string }>>;
 }
 
 /** Where a checkout keeps the files every host reads, by the first segment of their names. */
@@ -59,6 +66,13 @@ export function resource(name: string): string {
   if (path === undefined) throw new Error(`no resource named ${name}`);
   return path;
 }
+
+/**
+ * The URL of the worker module `name` inside the executable; undefined when run from source,
+ * where the library finds its own beside it (and with a table that carries no workers).
+ */
+export const workerUrl = (name: string): string | undefined =>
+  embedded?.workers?.[name];
 
 /** The names of the files in `dir`, sorted. */
 export function resourceNames(dir: string): string[] {
@@ -104,7 +118,8 @@ const unpacking = new Map<string, Promise<string>>();
  *
  * Hosts may start together on one data directory: each writes a file of its own and renames it
  * into place, so the name only ever holds a whole file. `expected` is what a compressed file comes
- * to, and what any file must be for this to go on.
+ * to, and what any file must be for this to go on; the table says it for the files the build
+ * compressed, so one already unpacked is told by its size and left alone.
  */
 export function unpack(
   dataDir: string,
@@ -114,9 +129,11 @@ export function unpack(
   const key = `${dataDir}\0${name}`;
   let running = unpacking.get(key);
   if (running === undefined) {
-    running = write(dataDir, name, expected).finally(() =>
-      unpacking.delete(key),
-    );
+    running = write(
+      dataDir,
+      name,
+      expected ?? embedded?.unpacked?.[name],
+    ).finally(() => unpacking.delete(key));
     unpacking.set(key, running);
   }
   return running;

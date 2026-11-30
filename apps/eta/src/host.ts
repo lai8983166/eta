@@ -18,8 +18,10 @@ import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
 import type { DiagnosticsStore } from "./diagnostics/store";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
+import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type {
+  ChannelsTuning,
   ComposioTuning,
   FileWatchTuning,
   McpTuning,
@@ -95,6 +97,8 @@ export interface HostOptions {
   composio?: ComposioTuning;
   /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
   rss?: RssTuning;
+  /** Test tuning for the chat channels. */
+  channels?: ChannelsTuning;
   /** Test tuning for built-in inbound webhook triggers. */
   webhook?: WebhookTuning;
   /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
@@ -144,12 +148,12 @@ export interface HostOptions {
    */
   tailscale?: boolean | Tailscale;
   /**
-   * The daemon builds this primary carries (`apps/daemon/scripts/build.ts`): `true` looks where
-   * they are kept (the checkout's `apps/daemon/out/dist`, or inside a compiled host), a string is
-   * a directory of them. Off by default, so a host made for a test leaves daemons at whatever
+   * This primary's daemon builds (`apps/daemon/scripts/build.ts`): `true` looks where they are
+   * (the checkout's `apps/daemon/out/dist`, beside a compiled host, or in its release), a string
+   * is a directory of them. Off by default, so a host made for a test leaves daemons at whatever
    * build they are; `main.ts` turns it on.
    */
-  daemonBuilds?: boolean | string;
+  daemonBuilds?: boolean | string | DaemonBuilds;
   /**
    * The host's log, when the caller opened it (to catch what is said before the host is up); the
    * caller closes it then. By default the host opens the one in its data directory.
@@ -280,13 +284,16 @@ export async function startHost(options: HostOptions): Promise<Host> {
             daemonBuilds:
               options.daemonBuilds === true
                 ? defaultBuilds(options.dataDir)
-                : buildsIn(options.daemonBuilds),
+                : typeof options.daemonBuilds === "string"
+                  ? buildsIn(options.daemonBuilds)
+                  : options.daemonBuilds,
           }),
       ...(options.ssh === undefined ? {} : { ssh: options.ssh }),
       ...(options.upgrade === undefined ? {} : { upgrade: options.upgrade }),
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
       ...(options.composio === undefined ? {} : { composio: options.composio }),
       ...(options.rss === undefined ? {} : { rss: options.rss }),
+      ...(options.channels === undefined ? {} : { channels: options.channels }),
       ...(options.webhook === undefined ? {} : { webhook: options.webhook }),
       ...(options.webMonitor === undefined
         ? {}

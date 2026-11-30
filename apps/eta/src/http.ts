@@ -5,11 +5,21 @@
  * compiled host, and the routes live in the browser, so a path that is no file falls back to
  * `index.html` (`/workspace/tasks` is a page, not a missing file). The one path that never reaches
  * this file is `/ws`: the transport upgrades it before asking the host for anything.
+ *
+ * The web build writes each file worth compressing a second time as `<file>.br` (and a third as
+ * `<file>.gz`, which a compiled host leaves out). A request that takes brotli gets that copy. One
+ * that only takes gzip (a browser on plain `http://` offers nothing else) gets the `.gz` copy when
+ * there is one and otherwise the file gzipped here, once, and kept. Anything else gets the file as
+ * it is.
  */
 import type { BunFile } from "bun";
 import { stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { embeddedFiles } from "./resources";
+
+const gzipped = promisify(gzip);
 
 /** The immutable names the web build writes under `assets/` are the only ones safe to cache for good. */
 const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -48,6 +58,73 @@ function embedded(files: Readonly<Record<string, string>>): WebFiles {
         : Bun.file(inside, { type: Bun.file(path).type });
     },
   };
+}
+
+/** The codings a request takes, from its `Accept-Encoding`: a name with `q=0` is one it refuses. */
+function accepted(request: Request): Set<string> {
+  const codings = new Set<string>();
+  for (const part of (request.headers.get("accept-encoding") ?? "").split(
+    ",",
+  )) {
+    const [name = "", ...params] = part.split(";").map((text) => text.trim());
+    const q = params.find((param) => param.startsWith("q="))?.slice(2);
+    if (name !== "" && (q === undefined || Number(q) > 0))
+      codings.add(name.toLowerCase());
+  }
+  return codings;
+}
+
+/**
+ * Files gzipped for requests that take nothing better, by path and by what the file was when it
+ * was read: a page rebuilt under a running host is compressed again.
+ */
+const gzips = new Map<string, { stamp: string; bytes: Promise<Uint8Array> }>();
+
+function gzipOf(path: string, file: BunFile): Promise<Uint8Array> {
+  const stamp = `${file.size}:${file.lastModified}`;
+  let kept = gzips.get(path);
+  if (kept?.stamp !== stamp) {
+    const bytes = file.bytes().then(async (plain) => await gzipped(plain));
+    kept = { stamp, bytes };
+    gzips.set(path, kept);
+    // Not kept when it failed: the next request tries again.
+    bytes.catch(() => gzips.delete(path));
+  }
+  return kept.bytes;
+}
+
+/**
+ * The response for a file of the page, in the smallest coding the request takes. Only a file the
+ * build compressed (it has a `.br` beside it) is ever sent compressed: the rest are fonts and
+ * pictures, which would not shrink.
+ */
+async function send(
+  web: WebFiles,
+  path: string,
+  file: BunFile,
+  request: Request,
+  cacheControl: string,
+): Promise<Response> {
+  const brotli = await web.file(`${path}.br`);
+  if (brotli === undefined)
+    return new Response(file, { headers: { "cache-control": cacheControl } });
+  const takes = accepted(request);
+  const headers = {
+    "cache-control": cacheControl,
+    "content-type": file.type,
+    vary: "Accept-Encoding",
+  };
+  if (takes.has("br"))
+    return new Response(brotli, {
+      headers: { ...headers, "content-encoding": "br" },
+    });
+  if (takes.has("gzip")) {
+    const body = (await web.file(`${path}.gz`)) ?? (await gzipOf(path, file));
+    return new Response(body, {
+      headers: { ...headers, "content-encoding": "gzip" },
+    });
+  }
+  return new Response(file, { headers });
 }
 
 /**
@@ -99,17 +176,25 @@ export function createWebRoutes(
     const file = await web.file(path);
     if (file !== undefined) {
       const assets = path.startsWith(join(root, "assets") + sep);
-      return new Response(file, {
-        headers: { "cache-control": assets ? IMMUTABLE : "no-cache" },
-      });
+      return await send(
+        web,
+        path,
+        file,
+        request,
+        assets ? IMMUTABLE : "no-cache",
+      );
     }
     // A missing file under assets/ is a missing file: answering it with the page would hand
     // the browser HTML where it asked for a script.
     if (decoded.startsWith("/assets/")) return undefined;
     const index = await web.file(join(root, "index.html"));
     if (index === undefined) return undefined;
-    return new Response(index, {
-      headers: { "cache-control": "no-cache" },
-    });
+    return await send(
+      web,
+      join(root, "index.html"),
+      index,
+      request,
+      "no-cache",
+    );
   };
 }

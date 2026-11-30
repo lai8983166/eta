@@ -49,6 +49,7 @@ import { upgradeCommand } from "./upgrade/command";
 import { takeDesktopShell } from "./upgrade/desktop";
 import { HOST_UNIT, hostManager } from "./upgrade/service";
 import { VERSION, VERSION_JSON, VERSION_LINE } from "./version";
+import { webFetchCommand } from "./web/command";
 
 // A subcommand comes first; every other argument is a flag of the run.
 const [command, ...rest] = process.argv.slice(2);
@@ -58,6 +59,9 @@ if (command === "mcp-bridge") {
     process.on(signal, () => controller.abort(signal));
   process.exit(await runMcpBridge({ args: rest, signal: controller.signal }));
 }
+
+// One page as web_fetch reads it, for checking a build (`web/command.ts`). Not in the usage.
+if (command === "web-fetch") process.exit(await webFetchCommand(rest));
 
 // Before anything can start a process that would inherit it.
 takeDesktopShell();
