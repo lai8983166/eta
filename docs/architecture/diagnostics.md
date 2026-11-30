@@ -18,7 +18,7 @@ What the host logs, how long its runs took, and the export of both over OpenTele
 
 `runTracer` (`tracer.ts`) is a session hook that listens to the session's own events, on eta's loop and on external runtimes alike. A run is one trace: `invoke_agent`, and under it a span for each model call (`chat <model>`), tool call (`execute_tool <tool>`) and compaction. Spans hold names, times, token counts and outcomes, with OpenTelemetry's `gen_ai.*` attribute names; not what was said, what a tool was given or what it answered. A tool name that is not shaped like one is `unknown`, since the model writes it. A failed run is also a log entry (`source: run`) with its trace id.
 
-Spans are written when they end, so a run shows once it finished, and a run cut off by a crash does not show. A generation that was interrupted or retried is a failed span of its own.
+Spans are written when they end, so a run shows once it finished, and a run cut off by a crash does not show. A model call is timed from its request, so the wait for the first token counts; an attempt that was interrupted or retried is a failed span of its own.
 
 Sessions on a daemon, and the daemon's own log, are not covered: the events and the console are in that process.
 

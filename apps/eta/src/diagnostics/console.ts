@@ -17,7 +17,7 @@ const METHODS = [
 ] as const satisfies readonly LogLevel[];
 
 /** `[cpa] …` and `[eta] web: …` name where they come from. */
-export function parseLine(line: string): { source: string; message: string } {
+function parseLine(line: string): { source: string; message: string } {
   const tagged = /^\[([\w.-]{1,32})\]\s+/.exec(line);
   const rest = tagged === null ? line : line.slice(tagged[0].length);
   const tag = tagged?.[1];

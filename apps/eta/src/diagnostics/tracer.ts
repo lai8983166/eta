@@ -87,14 +87,23 @@ export function runTracer(
           inside: new Map(),
         });
       });
-      on("message:start", ({ runId, turnId }) => {
-        // The same turn generating again: the attempt before was retried or interrupted.
-        end(runId, `model:${turnId}`, false);
+      // From the request, not `message:start`: that is when an answer begins, and a refused
+      // request never has one.
+      const ask = (runId: string, turnId: string): void =>
         start(
           runId,
           `model:${turnId}`,
           spanOf("model", "chat", now(), { "gen_ai.operation.name": "chat" }),
         );
+      on("turn:start", ({ runId, turnId }) => ask(runId, turnId));
+      // Each attempt is a span of its own; the wait between two is neither's.
+      on("retry:scheduled", ({ runId, step }) =>
+        end(runId, `model:${step}`, false),
+      );
+      on("retry:start", ({ runId, step }) => ask(runId, step));
+      on("generation:interrupted", ({ runId, turnId }) => {
+        end(runId, `model:${turnId}`, false);
+        ask(runId, turnId);
       });
       on("turn:end", ({ runId, turnId, message, usage }) => {
         const key = `model:${turnId}`;

@@ -418,6 +418,30 @@ describe("a run", () => {
     expect(JSON.stringify(trace)).not.toContain("private");
   });
 
+  it("counts the wait for a model's answer as the model's", async () => {
+    const answered = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const { models } = scriptedModels(async () => {
+      asked.resolve();
+      await answered.promise;
+      return say("done");
+    });
+    const { w, store } = await diagnosed({ models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.send(group.id, "hello");
+    await asked.promise;
+    const waited = Date.now();
+    await until(() => Date.now() > waited + 20);
+    answered.resolve();
+    await until(() => store.runs({}).runs.length > 0);
+    const { spans } = store.trace(store.runs({}).runs[0]!.traceId);
+    const model = spans.find((span) => span.kind === "model")!;
+    expect(model.startedAt).toBeLessThanOrEqual(waited);
+    expect(model.endedAt).toBeGreaterThan(waited + 20);
+  });
+
   it("that fails is an error in the log, tied to the run", async () => {
     const { models } = scriptedModels(() => ({
       ...say(""),
@@ -432,9 +456,13 @@ describe("a run", () => {
     await until(() => store.runs({}).runs.length > 0);
     const [run] = store.runs({}).runs;
     expect(run!.status).toBe("failed");
-    expect(store.trace(run!.traceId).logs).toMatchObject([
+    const { logs, spans } = store.trace(run!.traceId);
+    expect(logs).toMatchObject([
       { level: "error", source: "run", attributes: { agent: ada.id } },
     ]);
+    const asked = spans.filter((span) => span.kind === "model");
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((span) => !span.ok)).toBe(true);
   });
 });
 

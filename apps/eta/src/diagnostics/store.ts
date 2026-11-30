@@ -149,7 +149,7 @@ const spanOf = (row: SpanRow): SpanView => ({
 });
 
 /** What an entry says, with the parts that differ between two of the same taken out. */
-export function fingerprintOf(
+function fingerprintOf(
   level: LogLevel,
   source: string,
   message: string,

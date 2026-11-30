@@ -46,7 +46,7 @@ const OWN_HEADERS = new Set([
 ]);
 
 /** The base address as it is kept: no slash at the end, and nothing secret in it. */
-export function normalizeEndpoint(text: string): string {
+function normalizeEndpoint(text: string): string {
   const typed = text.trim();
   if (typed === "") return "";
   let url: URL;
