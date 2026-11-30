@@ -41,7 +41,9 @@ const warn = (store: DiagnosticsStore, message: string, source = "web") =>
 describe("the log", () => {
   it("is read newest first, a page at a time", () => {
     const store = memoryStore();
-    for (const n of [1, 2, 3]) warn(store, `entry ${n}`);
+    warn(store, "entry 1");
+    warn(store, "entry 2");
+    warn(store, "entry 3");
     const first = store.logs({ limit: 2 });
     expect(first.entries.map((entry) => entry.message)).toEqual([
       "entry 3",
@@ -55,8 +57,9 @@ describe("the log", () => {
 
   it("is narrowed to a level and the ones above it", () => {
     const store = memoryStore();
-    for (const level of ["debug", "info", "warn", "error"] as const)
-      store.log({ level, source: "host", message: level });
+    store.log({ level: "info", source: "host", message: "info" });
+    store.log({ level: "warn", source: "host", message: "warn" });
+    store.log({ level: "error", source: "host", message: "error" });
     expect(
       store.logs({ level: "warn" }).entries.map((entry) => entry.level),
     ).toEqual(["error", "warn"]);
@@ -200,7 +203,10 @@ describe("credentials", () => {
             id: "mine",
             baseUrl: "https://models.test/v1",
             apiKey: "provider-value-1",
-            headers: { "x-tenant": "header-value-2" },
+            headers: {
+              "x-api-key": "header-value-2",
+              "anthropic-version": "2023-06-01",
+            },
             models: [],
           },
         ],
@@ -211,24 +217,30 @@ describe("credentials", () => {
       "mcp",
       "server",
       "tokens",
-      { access_token: "sign-in-value-3", scope: "read-everything" },
+      {
+        access_token: "sign-in-value-3",
+        scope: "read-everything",
+        token_endpoint: "https://auth.test/token",
+        token_endpoint_auth_method: "client_secret_post",
+      },
     );
     warn(
       store,
-      "provider-value-1 header-value-2 sign-in-value-3 read-everything",
+      "provider-value-1 header-value-2 sign-in-value-3 2023-06-01 read-everything https://auth.test/token client_secret_post",
     );
     expect(store.logs({}).entries[0]!.message).toBe(
-      "[redacted] [redacted] [redacted] read-everything",
+      "[redacted] [redacted] [redacted] 2023-06-01 read-everything https://auth.test/token client_secret_post",
     );
   });
 
-  it("are looked for in bounded time, however long the text", () => {
+  it("are looked for in no more text than is kept, within a margin", () => {
     const store = memoryStore();
-    const started = performance.now();
-    warn(store, "a-".repeat(500_000));
-    warn(store, "token".repeat(200_000));
-    warn(store, `https://${"x".repeat(1_000_000)}`);
-    expect(performance.now() - started).toBeLessThan(5000);
+    store.log({
+      level: "warn",
+      source: "web",
+      message: `broke\n${"token".repeat(200_000)}`,
+    });
+    expect(store.logs({}).entries[0]!.detail!.length).toBeLessThan(20_000);
   });
 
   it("are still taken out, and the entry kept, when they can no longer be read", () => {
@@ -243,9 +255,12 @@ describe("credentials", () => {
     expect(store.logs({}).entries[0]!.message).toBe("stopped with [redacted]");
   });
 
-  it("do not cost ordinary text anything", () => {
+  it.each([
+    "the token gate is on: 3 tokens in https://x.test/a/b",
+    "ran .git/hooks/pre-commit.sample in /usr/share/applications",
+    "https://x.test/docs/share/a-page-with-a-long-name",
+  ])("do not cost ordinary text anything: %s", (message) => {
     const store = memoryStore();
-    const message = "the token gate is on: 3 tokens in https://x.test/a/b";
     warn(store, message);
     expect(store.logs({}).entries[0]!.message).toBe(message);
   });

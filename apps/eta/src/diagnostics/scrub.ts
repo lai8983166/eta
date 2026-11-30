@@ -35,8 +35,12 @@ const SHAPES: readonly [RegExp, string][] = [
   ],
   [/\bAIza[\w-]{30,60}/g, HIDDEN],
   [/\beyJ[\w-]{8,4000}\.[\w-]{8,4000}\.[\w-]{0,4000}/g, HIDDEN],
-  // Capability addresses: the path is the credential.
-  [/(\/(?:preview|share|hooks)\/)[\w.~-]{12,500}/g, `$1${HIDDEN}`],
+  // Capability addresses: the path is the credential. At the root of an address only, or every
+  // `/usr/share/…` and `.git/hooks/…` would go as well.
+  [
+    /((?:\bhttps?:\/\/[^\s/]{1,255}|(?<![^\s"'(]))\/(?:preview|share|hooks)\/)[\w.~-]{12,500}/g,
+    `$1${HIDDEN}`,
+  ],
 ];
 
 export function scrub(text: string, secrets: readonly string[]): string {
