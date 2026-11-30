@@ -16,13 +16,19 @@ import {
 } from "nsh";
 import { useText } from "../i18n";
 import { textFaces } from "./theme";
-import { space } from "./tokens";
+import { layer, space } from "./tokens";
 
 const storageKey = "eta.appearance.element-picker";
+
+/** Copies what the mouse is over. Not the copy key: that one is a text field's while it has the
+ * focus, as the message box nearly always does. */
+const copyKeys = "mod+shift+e";
 
 interface Target {
   component: string;
   source: string;
+  /** The layer it is drawn in; undefined for the app's own window. */
+  layer: object | undefined;
   measure: () => ReturnType<ViewRef["measure"]> | undefined;
 }
 
@@ -30,13 +36,19 @@ export const ElementPicking = context<
   ReturnType<typeof createElementPicker> | undefined
 >(undefined);
 
+/** The native dialog what is inside is drawn in: positions are in it, and only it draws over them. */
+export const PickerLayer = context<object | undefined>(undefined);
+
 export function createElementPicker() {
   const enabled = signal(platform.os === "web" && appInfo().development);
-  const hovered = signal<Target | undefined>(undefined);
+  /** What the mouse is over, outermost first. */
+  const under = signal<readonly Target[]>([]);
+  const hovered = () => under().at(-1);
   const bounds = signal<Awaited<ReturnType<ViewRef["measure"]>>>(null);
-  const notice = signal<"pickerCopied" | "pickerCopyFailed" | undefined>(
-    undefined,
-  );
+  const notice = signal<
+    | { text: "pickerCopied" | "pickerCopyFailed"; layer: object | undefined }
+    | undefined
+  >(undefined);
   let timeout: number | undefined;
   let changed = false;
 
@@ -51,9 +63,9 @@ export function createElementPicker() {
       await Clipboard.writeText(
         `<${target.component}>\n${target.source}#${target.component}`,
       );
-      notice.set("pickerCopied");
+      notice.set({ text: "pickerCopied", layer: target.layer });
     } catch {
-      notice.set("pickerCopyFailed");
+      notice.set({ text: "pickerCopyFailed", layer: target.layer });
     }
     clearTimeout(timeout);
     timeout = setTimeout(() => notice.set(undefined), 1400);
@@ -70,7 +82,12 @@ export function createElementPicker() {
         if (!stale) bounds.set(value);
       })
       .catch(() => {});
-    const unbind = keymap.bind("mod+c", () => void copy(target));
+    const unbind = keymap.bind(
+      copyKeys,
+      () => void copy(target),
+      // In a text field too, and from the window a dialog is in.
+      { when: "always", scope: "app" },
+    );
     return () => {
       stale = true;
       unbind();
@@ -84,48 +101,88 @@ export function createElementPicker() {
     bounds,
     notice,
     copy,
+    /** The shortcut as the platform writes it. */
+    keys: keymap.label(copyKeys),
+    enter(target: Target) {
+      if (enabled())
+        under.update((all) => [...all.filter((one) => one !== target), target]);
+    },
+    leave(target: Target) {
+      if (under().includes(target))
+        under.update((all) => all.filter((one) => one !== target));
+    },
     set(value: boolean) {
       changed = true;
       enabled.set(value);
-      hovered.set(undefined);
+      under.set([]);
       notice.set(undefined);
       void Storage.setItem(storageKey, String(value)).catch(() => {});
     },
   };
 }
 
-/** Names the TSX definition so copied source stays valid after formatting. */
-export function pickerTarget(component: string, source: string, touch = true) {
+/**
+ * Names the TSX definition so copied source stays valid after formatting. `own` is what the view
+ * hears the same events for; spread over them, either would take the other's place.
+ */
+export function pickerTarget(
+  component: string,
+  source: string,
+  own: {
+    /** False when a long press is the view's own. */
+    touch?: boolean;
+    ref?: ((ref: ViewRef) => void) | undefined;
+    onMouseEnter?: () => void;
+    onMouseLeave?: () => void;
+  } = {},
+) {
   const picker = ElementPicking();
   let view: ViewRef | undefined;
-  const target = { component, source, measure: () => view?.measure() };
-  const clear = () => {
-    if (picker?.hovered() === target) picker.hovered.set(undefined);
+  const target = {
+    component,
+    source,
+    layer: PickerLayer(),
+    measure: () => view?.measure(),
   };
-  if (picker) cleanup(clear);
+  if (picker) cleanup(() => picker.leave(target));
   return {
     ref: (ref: ViewRef) => {
       view = ref;
+      own.ref?.(ref);
     },
     onMouseEnter: () => {
-      if (picker?.enabled()) picker.hovered.set(target);
+      picker?.enter(target);
+      own.onMouseEnter?.();
     },
-    onMouseLeave: clear,
+    onMouseLeave: () => {
+      picker?.leave(target);
+      own.onMouseLeave?.();
+    },
     get onLongPress() {
-      if (touch && picker?.enabled() && windowSize().width < 600)
+      if (own.touch !== false && picker?.enabled() && windowSize().width < 600)
         return () => void picker.copy(target);
       return undefined;
     },
   };
 }
 
-export function ElementPickerOverlay() {
+/** The outline, drawn over the window or the dialog the element is in. */
+export function ElementPickerOverlay(props: { layer?: object }) {
   const picker = ElementPicking();
   const type = textFaces();
   const text = useText();
   if (!picker) return null;
+  const target = () => {
+    const over = picker.enabled() ? picker.hovered() : undefined;
+    return over?.layer === props.layer ? over : undefined;
+  };
+  const outline = () => (target() && picker.bounds()) || undefined;
+  const notice = () => {
+    const said = picker.enabled() ? picker.notice() : undefined;
+    return said?.layer === props.layer ? said : undefined;
+  };
   return (
-    <If when={picker.enabled() && (picker.bounds() || picker.notice())}>
+    <If when={outline() || notice()}>
       <Overlay
         style={{
           position: "absolute",
@@ -133,26 +190,53 @@ export function ElementPickerOverlay() {
           right: 0,
           bottom: 0,
           left: 0,
+          // Over an overlay dialog, which is in the same window.
+          zIndex: layer.toast,
           pointerEvents: "none",
         }}
       >
-        <If when={picker.bounds()}>
-          {(target) => (
-            <View
-              style={{
-                position: "absolute",
-                pointerEvents: "none",
-                top: target().pagePosition.y,
-                left: target().pagePosition.x,
-                width: target().bounds.size.width,
-                height: target().bounds.size.height,
-                borderWidth: 1,
-                borderColor: "#638eff", // design-value: the element picker is a developer tool, drawn the same over any theme
-              }}
-            />
+        <If when={outline()}>
+          {(at) => (
+            <>
+              <View
+                testID="element-picker-outline"
+                style={{
+                  position: "absolute",
+                  pointerEvents: "none",
+                  top: at().pagePosition.y,
+                  left: at().pagePosition.x,
+                  width: at().bounds.size.width,
+                  height: at().bounds.size.height,
+                  borderWidth: 1,
+                  borderColor: "#638eff", // design-value: the element picker is a developer tool, drawn the same over any theme
+                }}
+              />
+              <View
+                style={{
+                  position: "absolute",
+                  pointerEvents: "none",
+                  // Over the element, or under its top edge where there is no room over it.
+                  top: Math.max(0, at().pagePosition.y - space[20]),
+                  left: Math.max(0, at().pagePosition.x),
+                  height: space[20],
+                  justifyContent: "center",
+                  paddingHorizontal: space[4],
+                  backgroundColor: "#24417f", // design-value: the element picker's label, a developer tool
+                }}
+              >
+                <Text
+                  style={{
+                    color: "#ffffff", // design-value: the element picker's label, a developer tool
+                    fontSize: type("small").size,
+                  }}
+                >
+                  {`<${target()?.component ?? ""}> ${picker.keys}`}
+                </Text>
+              </View>
+            </>
           )}
         </If>
-        <If when={picker.notice()}>
+        <If when={notice()}>
           {(message) => (
             <View
               role="alert"
@@ -167,7 +251,7 @@ export function ElementPickerOverlay() {
             >
               {/* design-value: the element picker's notice, a developer tool */}
               <Text style={{ color: "#ffffff", fontSize: type("small").size }}>
-                {text(message())}
+                {text(message().text)}
               </Text>
             </View>
           )}

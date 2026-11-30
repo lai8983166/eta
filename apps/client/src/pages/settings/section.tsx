@@ -9,6 +9,7 @@ import {
   Label,
   row,
 } from "../../components";
+import { pickerTarget } from "../../components/element-picker";
 import { canHover } from "../../components/menu";
 import { StatusDot } from "../../components/status-dot";
 import { control, icon, space, weight } from "../../components/tokens";
@@ -132,6 +133,11 @@ export function EntityRow(props: {
   accessibilityLabel?: string;
 }) {
   const c = colors();
+  const picker = pickerTarget(
+    "EntityRow",
+    "apps/client/src/pages/settings/section.tsx",
+    { touch: false, ref: (node) => props.controlRef?.(node) },
+  );
   const hasMenu = () => Boolean(props.menu && !props.stacked);
   const trailingHeight = () => (props.stacked ? 28 : 24);
   const title = () => (
@@ -164,7 +170,7 @@ export function EntityRow(props: {
       }}
     >
       <View
-        ref={(node) => props.controlRef?.(node)}
+        {...picker}
         role={props.onPress ? "button" : undefined}
         accessibilityLabel={
           props.onPress

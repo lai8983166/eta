@@ -1,6 +1,7 @@
 import type { ViewStyle } from "nsh";
 import type { IconName } from "../components/icons";
 import { View } from "nsh";
+import { pickerTarget } from "../components/element-picker";
 import { colors, row } from "../components/theme";
 import { icon, space, weight } from "../components/tokens";
 import { createPressable } from "./behaviors";
@@ -34,6 +35,9 @@ export function Chip(props: {
     hoverBackground: () => c().border,
     onPress: props.onRemove,
   });
+  const picker = pickerTarget("Chip", "apps/client/src/ui/chip.tsx", {
+    touch: false,
+  });
   const bg = () =>
     tone() === "blue"
       ? c().blueFill
@@ -62,6 +66,7 @@ export function Chip(props: {
           : "ink";
   return (
     <View
+      {...picker}
       style={{
         ...row,
         gap: space[4],

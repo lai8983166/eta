@@ -4,6 +4,12 @@ export const diagnosticsMessages = {
   diagnosticsProblems: ["Problems", "问题"],
   diagnosticsRuns: ["Runs", "运行"],
   diagnosticsExport: ["Export", "导出"],
+  diagnosticsTools: ["Tools", "工具"],
+  elementPicker: ["Element picker", "圈选元素"],
+  elementPickerHint: [
+    "Point at an element and press {{keys}} to copy its component and source location. On a phone, touch and hold.",
+    "指着元素按 {{keys}}，复制它的组件和源码位置。手机上长按。",
+  ],
   diagnosticsMenu: ["Log actions", "日志操作"],
   diagnosticsCopyReport: ["Copy report", "复制报告"],
   diagnosticsReportCopied: ["Report copied", "已复制报告"],

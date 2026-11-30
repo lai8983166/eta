@@ -10,6 +10,10 @@ import type {
 } from "@eta/client-contracts";
 import { LOG_LEVELS } from "@eta/client-contracts";
 import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
+import {
+  createElementPicker,
+  ElementPicking,
+} from "../../src/components/element-picker";
 import { DiagnosticsSettings } from "../../src/pages/settings/diagnostics";
 import { createHost, Host } from "../../src/services/host";
 
@@ -274,32 +278,34 @@ function Fixture() {
     },
   });
   return (
-    <Host.Provider value={stub}>
-      <View style={{ flex: 1 }}>
-        <View
-          role="button"
-          accessibilityLabel="Log one more"
-          onPress={() => {
-            const id = logs[0]!.id + 1;
-            logs = [entry(id, { message: "just now" }), ...logs];
-            push();
-          }}
-        >
-          <Text>{`${reads()} reads`}</Text>
+    <ElementPicking.Provider value={createElementPicker()}>
+      <Host.Provider value={stub}>
+        <View style={{ flex: 1 }}>
+          <View
+            role="button"
+            accessibilityLabel="Log one more"
+            onPress={() => {
+              const id = logs[0]!.id + 1;
+              logs = [entry(id, { message: "just now" }), ...logs];
+              push();
+            }}
+          >
+            <Text>{`${reads()} reads`}</Text>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel="Answer the held search"
+            onPress={() => release()}
+          >
+            <Text>{asked()}</Text>
+          </View>
+          <DiagnosticsSettings
+            layout={windowSize().width < 600 ? "phone" : "desktop"}
+            onBack={() => {}}
+          />
         </View>
-        <View
-          role="button"
-          accessibilityLabel="Answer the held search"
-          onPress={() => release()}
-        >
-          <Text>{asked()}</Text>
-        </View>
-        <DiagnosticsSettings
-          layout={windowSize().width < 600 ? "phone" : "desktop"}
-          onBack={() => {}}
-        />
-      </View>
-    </Host.Provider>
+      </Host.Provider>
+    </ElementPicking.Provider>
   );
 }
 mount(() => <Fixture />);

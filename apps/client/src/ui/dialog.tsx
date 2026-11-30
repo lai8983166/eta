@@ -11,6 +11,10 @@ import {
 } from "nsh";
 import { Dialog } from "nsh/base";
 import { Regular } from "../components/density";
+import {
+  ElementPickerOverlay,
+  PickerLayer,
+} from "../components/element-picker";
 import { fade, fadeIn, fadeOut, motion, passing } from "../components/motion";
 import {
   NotificationDepth,
@@ -41,13 +45,23 @@ const grabberWidth = 36;
 /** The header bar: a phone sheet's (44 with no divider under it), a stepped dialog's. */
 const headerHeight = { sheet: 40, plainSheet: 44, step: 48 } as const;
 
+type NativeDialogProps = DialogProps & { leaving?: boolean; phone?: boolean };
+
 /**
  * Shared native `<Dialog>` primitive that mounts the unified `NotificationHost` inside its native
  * top-level layer so Toasts, Progress Notifications, and Host Error alerts stay above its backdrop.
  */
-export function NativeDialog(
-  props: DialogProps & { leaving?: boolean; phone?: boolean },
-) {
+export function NativeDialog(props: NativeDialogProps) {
+  const pickerLayer = {};
+  // Around the surface: what it holds is made from inside it.
+  return (
+    <PickerLayer.Provider value={pickerLayer}>
+      <DialogSurface {...props} />
+    </PickerLayer.Provider>
+  );
+}
+
+function DialogSurface(props: NativeDialogProps) {
   const parentDepth = NotificationDepth();
   const depth = () => parentDepth() + 1;
   // Memoize children so sibling NotificationHost overlay updates never re-evaluate or remount the dialog body.
@@ -87,6 +101,7 @@ export function NativeDialog(
       <NotificationDepth.Provider value={depth}>
         {content()}
       </NotificationDepth.Provider>
+      <ElementPickerOverlay layer={PickerLayer()} />
       <NotificationHost
         active={props.open !== false && !props.leaving}
         phone={props.phone}

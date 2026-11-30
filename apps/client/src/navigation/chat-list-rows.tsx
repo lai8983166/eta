@@ -4,6 +4,7 @@ import type { Layout } from "../components";
 import { View } from "nsh";
 import { colors, focusRing, Label, row, RowChevron } from "../components";
 import { AgentFace } from "../components/agent-face";
+import { pickerTarget } from "../components/element-picker";
 import { touchScreen } from "../components/menu";
 import { StatusDot } from "../components/status-dot";
 import { avatar, space } from "../components/tokens";
@@ -34,6 +35,11 @@ export function GroupRow(props: {
       : undefined,
   };
   const c = colors();
+  const picker = pickerTarget(
+    "GroupRow",
+    "apps/client/src/navigation/chat-list-rows.tsx",
+    { touch: false },
+  );
   const phone = () => props.layout === "phone";
   const people = () => props.group.participants.slice(0, 3);
   const project = () =>
@@ -44,6 +50,7 @@ export function GroupRow(props: {
     );
   const detailed = () => (
     <View
+      {...picker}
       role="button"
       accessibilityLabel={props.group.name}
       accessibilityState={{ selected: props.selected }}

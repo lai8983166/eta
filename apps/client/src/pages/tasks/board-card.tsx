@@ -3,6 +3,7 @@ import type { Layout } from "../../components";
 import type { taskDropZones } from "./drag";
 import { View } from "nsh";
 import { colors, Compact, Icon, Label, row } from "../../components";
+import { pickerTarget } from "../../components/element-picker";
 import { dotSize } from "../../components/status-dot";
 import { border, icon, opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -28,6 +29,11 @@ export function BoardCard(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const picker = pickerTarget(
+    "BoardCard",
+    "apps/client/src/pages/tasks/board-card.tsx",
+    { touch: false },
+  );
   const gesture = props.drag.gesture(props.task.id);
   const parent = () =>
     host.tasks().find((task) => task.id === props.task.parentId);
@@ -115,6 +121,7 @@ export function BoardCard(props: {
           />
         </If>
         <View
+          {...picker}
           role="button"
           accessibilityLabel={props.task.title}
           onPressDown={props.draggable ? gesture.onPressDown : undefined}

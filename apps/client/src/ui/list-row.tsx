@@ -1,5 +1,6 @@
 import type { JSX, ViewRef, ViewStyle } from "nsh";
 import { View } from "nsh";
+import { pickerTarget } from "../components/element-picker";
 import { colors, row } from "../components/theme";
 import { control, icon, space, weight } from "../components/tokens";
 import { createPressable } from "./behaviors";
@@ -33,6 +34,12 @@ export function ListRow(props: {
     focusRingKind: "inset",
     onPress: props.onPress,
   });
+  const picker = pickerTarget("ListRow", "apps/client/src/ui/list-row.tsx", {
+    touch: false,
+    ref: (node) => props.controlRef?.(node),
+    onMouseEnter: press.onMouseEnter,
+    onMouseLeave: press.onMouseLeave,
+  });
   const baseStyle = (): ViewStyle => ({
     ...row,
     minHeight: listRowHeight,
@@ -64,19 +71,17 @@ export function ListRow(props: {
   );
   if (!props.onPress) {
     return (
-      <View ref={props.controlRef} style={baseStyle()}>
+      <View {...picker} style={baseStyle()}>
         {inner()}
       </View>
     );
   }
   return (
     <View
-      ref={props.controlRef}
+      {...picker}
       role="button"
       accessibilityLabel={props.accessibilityLabel ?? props.title}
       accessibilityState={press.accessibilityState()}
-      onMouseEnter={press.onMouseEnter}
-      onMouseLeave={press.onMouseLeave}
       onPress={press.press}
       hoverStyle={press.hoverStyle()}
       focusVisibleStyle={press.focusVisibleStyle()}
@@ -101,8 +106,14 @@ export function SectionHeader(props: {
   children?: JSX.Element;
 }) {
   const c = colors();
+  const picker = pickerTarget(
+    "SectionHeader",
+    "apps/client/src/ui/list-row.tsx",
+    { touch: false },
+  );
   return (
     <View
+      {...picker}
       style={{
         flexShrink: 0,
         gap: space[2],

@@ -50,7 +50,9 @@ export function Field(
   const color = colors();
   const fonts = Fonts();
   const type = textFaces();
-  const picker = pickerTarget("Field", "apps/client/src/ui/input.tsx", false);
+  const picker = pickerTarget("Field", "apps/client/src/ui/input.tsx", {
+    touch: false,
+  });
   return (
     <Input
       ref={(ref) => {

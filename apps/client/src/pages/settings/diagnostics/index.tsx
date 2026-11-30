@@ -15,8 +15,9 @@ import { ExportPage } from "./export";
 import { LogsPage, useLogs } from "./logs";
 import { ProblemsPage } from "./problems";
 import { RunsPage, RunTimeline, useRuns } from "./runs";
+import { ToolsPage } from "./tools";
 
-type Tab = "logs" | "problems" | "runs" | "export";
+type Tab = "logs" | "problems" | "runs" | "export" | "tools";
 
 /** A page that keeps what it shows while another is in its place. */
 const shownIf = (shown: boolean): ViewStyle => ({
@@ -49,6 +50,7 @@ export function DiagnosticsSettings(props: {
             />
           </If>
           <SectionHeader title={text("diagnostics")} phone={phone()} />
+          <ToolsPage phone={phone()} />
           <EmptyState
             size="page"
             width="narrow"
@@ -164,6 +166,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             { value: "problems", label: uiText("diagnosticsProblems") },
             { value: "runs", label: uiText("diagnosticsRuns") },
             { value: "export", label: uiText("diagnosticsExport") },
+            { value: "tools", label: uiText("diagnosticsTools") },
           ]}
           value={tab()}
           stretch={phone()}
@@ -193,6 +196,9 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         </View>
         <If when={tab() === "export"}>
           <ExportPage phone={phone()} status={status()} />
+        </If>
+        <If when={tab() === "tools"}>
+          <ToolsPage phone={phone()} />
         </If>
       </View>
       <If when={run()}>

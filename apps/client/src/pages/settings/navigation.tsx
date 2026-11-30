@@ -1,6 +1,7 @@
 import type { SettingsSection, useSettingsOverview } from "./overview";
 import { View } from "nsh";
 import { colors, grow, Icon, Label, row, SmoothScroll } from "../../components";
+import { pickerTarget } from "../../components/element-picker";
 import { StatusDot } from "../../components/status-dot";
 import { icon, space } from "../../components/tokens";
 
@@ -50,6 +51,11 @@ export function SettingsNavigation(props: {
         <Each of={sections}>
           {(item) => (
             <View
+              {...pickerTarget(
+                "SettingsNavigation",
+                "apps/client/src/pages/settings/navigation.tsx",
+                { touch: false },
+              )}
               role="button"
               accessibilityLabel={text(item()[2])}
               onPress={() => props.onSelect(item()[0])}

@@ -1,5 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
 import { Checkbox as BaseCheckbox, Switch as BaseSwitch } from "nsh/base";
+import { pickerTarget } from "../components/element-picker";
 import { colors, focusRing, row } from "../components/theme";
 import { icon, opacity, space } from "../components/tokens";
 import { Icon } from "./text";
@@ -69,9 +70,16 @@ export function ToggleSwitch(props: {
   onChange: (checked: boolean) => void;
 }) {
   const c = colors();
+  const picker = pickerTarget(
+    "ToggleSwitch",
+    "apps/client/src/ui/selection-controls.tsx",
+  );
   const thumbSize = () => (props.compact ? 10 : 14);
   return (
     <BaseSwitch
+      ref={picker.ref}
+      onMouseEnter={picker.onMouseEnter}
+      onMouseLeave={picker.onMouseLeave}
       accessibilityLabel={props.label}
       checked={props.checked}
       disabled={props.disabled}

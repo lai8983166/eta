@@ -15,7 +15,7 @@ import {
   textFaces,
   textStyle,
 } from "../../components";
-import { ElementPicking, pickerTarget } from "../../components/element-picker";
+import { pickerTarget } from "../../components/element-picker";
 import { flavors, paletteIds } from "../../components/palettes";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, space } from "../../components/tokens";
@@ -290,7 +290,6 @@ function ToggleRow(props: {
 export function Appearance(props: AppearanceProps & { phone: boolean }) {
   const text = useText();
   const language = LanguageSettings();
-  const picker = ElementPicking();
   const pictures = PictureModes();
   const process = ProcessDetails();
   return (
@@ -383,17 +382,6 @@ export function Appearance(props: AppearanceProps & { phone: boolean }) {
         phone={props.phone}
         set={props.onChatRail}
       />
-      <If when={picker}>
-        {(setting) => (
-          <ToggleRow
-            title={text("elementPicker")}
-            hint={text("elementPickerHint")}
-            checked={setting().enabled()}
-            phone={props.phone}
-            set={setting().set}
-          />
-        )}
-      </If>
     </SmoothScroll>
   );
 }

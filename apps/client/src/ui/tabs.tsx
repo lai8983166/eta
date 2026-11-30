@@ -1,6 +1,7 @@
 import type { ViewStyle } from "nsh";
 import type { TextVariant } from "../components/theme";
 import { View } from "nsh";
+import { pickerTarget } from "../components/element-picker";
 import { colors, focusRing, row } from "../components/theme";
 import { border, space, weight } from "../components/tokens";
 import { createRovingFocus } from "./behaviors";
@@ -30,6 +31,9 @@ export function Tabs<T extends string>(props: {
 }) {
   const c = colors();
   const sidebar = () => props.variant === "sidebar";
+  const picker = pickerTarget("Tabs", "apps/client/src/ui/tabs.tsx", {
+    touch: false,
+  });
   const roving = createRovingFocus<T>({
     orientation: props.variant === "sidebar" ? "vertical" : "horizontal",
     activeId: () => props.value,
@@ -42,6 +46,7 @@ export function Tabs<T extends string>(props: {
   });
   return (
     <View
+      {...picker}
       role="tablist"
       captureKeys={roving.captureKeys}
       onKeyDown={roving.onKeyDown}

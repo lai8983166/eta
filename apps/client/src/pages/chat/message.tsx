@@ -32,6 +32,7 @@ import {
   row,
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
+import { pickerTarget } from "../../components/element-picker";
 import { EmptyState } from "../../components/empty-state";
 import {
   chatText,
@@ -271,6 +272,11 @@ export function Message(props: {
   const processDetail = ProcessDetails();
   const brief = () => processDetail.detail() === "brief";
   const item = () => props.item;
+  const picker = pickerTarget(
+    "Message",
+    "apps/client/src/pages/chat/message.tsx",
+    { touch: false },
+  );
   let action: ViewRef | undefined;
   let reply: ViewRef | undefined;
   effect(() => {
@@ -484,6 +490,7 @@ export function Message(props: {
   const toggleCard = () => setCardOpen(item().id, !cardIsOpen());
   return (
     <View
+      {...picker}
       style={{
         alignSelf: "stretch",
         gap: item().author === "user" || card() ? space[4] : replyBlockGap,

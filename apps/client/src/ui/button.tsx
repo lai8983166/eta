@@ -60,7 +60,6 @@ export function Button(props: {
   const color = colors();
   const density = densityDefaults();
   const size = () => props.size ?? density().button;
-  const picker = pickerTarget("Button", "apps/client/src/ui/button.tsx");
   const primary = () => props.tone === "primary";
   const ghost = () => props.tone === "ghost";
   const press = createPressable({
@@ -75,6 +74,11 @@ export function Button(props: {
     onPressDown: () => props.onPressDown?.(),
     onPressUp: () => props.onPressUp?.(),
   });
+  const picker = pickerTarget("Button", "apps/client/src/ui/button.tsx", {
+    ref: (node) => props.controlRef?.(node),
+    onMouseEnter: press.onMouseEnter,
+    onMouseLeave: press.onMouseLeave,
+  });
   const waiting = shownWhile(() => !!props.busy && !props.spinIcon);
   const iconSize = () => props.iconSize ?? density().buttonIcon;
   const textTone = () =>
@@ -88,16 +92,10 @@ export function Button(props: {
   return (
     <View
       {...picker}
-      ref={(node) => {
-        picker.ref(node);
-        props.controlRef?.(node);
-      }}
       role="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={press.accessibilityState()}
       tooltip={hint(props.tooltip, color)}
-      onMouseEnter={press.onMouseEnter}
-      onMouseLeave={press.onMouseLeave}
       onPress={press.press}
       onPressDown={props.onPressDown ? press.pressDown : undefined}
       onPressUp={props.onPressUp ? press.pressUp : undefined}
