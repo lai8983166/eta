@@ -243,6 +243,13 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
+// Before the summary: whoever reads that may end the process at once.
+diagnostics.log({
+  level: "info",
+  source: "host",
+  message: `${VERSION_LINE} listening on ${host.hostname}:${String(host.port)}`,
+});
+
 console.log(
   JSON.stringify({
     pid: process.pid,
@@ -261,11 +268,5 @@ console.log(
       ),
   }),
 );
-
-diagnostics.log({
-  level: "info",
-  source: "host",
-  message: `${VERSION_LINE} listening on ${host.hostname}:${String(host.port)}`,
-});
 
 listenForStop();
